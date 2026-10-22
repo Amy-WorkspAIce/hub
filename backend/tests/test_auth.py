@@ -1,0 +1,145 @@
+from app.auth import hash_password, verify_password
+from tests.conftest import AUTH, wait_job
+
+H = {"x-amy-hub": "1"}
+
+
+def setup_admin(client, password="correct horse"):
+    return client.post(
+        "/api/auth/setup", json={"api_key": "test-key", "username": "alex", "password": password}
+    )
+
+
+def test_password_hashing():
+    stored = hash_password("s3cret-pass")
+    assert stored.startswith("scrypt$") and "s3cret" not in stored
+    assert verify_password("s3cret-pass", stored) and not verify_password("wrong", stored)
+    assert not verify_password("x", "garbage")
+
+
+def test_first_run_setup_needs_the_api_key_once(client):
+    assert client.get("/api/auth/status").json() == {"setup_required": True, "user": None}
+    bad = client.post(
+        "/api/auth/setup", json={"api_key": "nope", "username": "alex", "password": "correct horse"}
+    )
+    assert bad.status_code == 401
+    assert setup_admin(client, "short").status_code == 400  # password rules
+    r = setup_admin(client)
+    assert r.status_code == 200 and r.json()["user"]["role"] == "admin"
+    assert "amy_hub_session" in r.cookies
+    status = client.get("/api/auth/status").json()
+    assert status["setup_required"] is False and status["user"]["username"] == "alex"
+    assert setup_admin(client).status_code == 409  # only once
+
+
+def test_login_logout_and_rate_limit(client):
+    setup_admin(client)
+    client.post("/api/auth/logout")
+    assert client.get("/api/apps").status_code == 401
+    assert (
+        client.post(
+            "/api/auth/login", json={"username": "ALEX", "password": "correct horse"}
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/apps").status_code == 200  # the cookie signs requests
+    client.post("/api/auth/logout")
+    for _ in range(5):
+        assert (
+            client.post(
+                "/api/auth/login", json={"username": "alex", "password": "nope"}
+            ).status_code
+            == 401
+        )
+    assert (
+        client.post(
+            "/api/auth/login", json={"username": "alex", "password": "correct horse"}
+        ).status_code
+        == 429
+    )
+
+
+def test_cookie_changes_need_the_csrf_header(client):
+    setup_admin(client)
+    assert client.post("/api/apps/check-updates").status_code == 403
+    assert client.post("/api/apps/check-updates", headers=H).status_code == 200
+
+
+def test_members_can_open_apps_but_not_manage(client, docker):
+    setup_admin(client)
+    r = client.post(
+        "/api/users",
+        headers=H,
+        json={"username": "sam", "password": "member pass", "role": "member"},
+    )
+    assert r.status_code == 201 and "password" not in r.json()
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/auth/logout")
+    client.post("/api/auth/login", json={"username": "sam", "password": "member pass"})
+    assert client.get("/api/apps").status_code == 200
+    assert client.get("/api/apps/ai-platform/credentials").json()["key"].startswith("amy-")
+    assert client.get("/api/system").status_code == 200
+    for method, path in [
+        ("get", "/api/catalog"),
+        ("post", "/api/apps"),
+        ("post", "/api/apps/ai-platform/stop"),
+        ("delete", "/api/apps/ai-platform"),
+        ("get", "/api/apps/ai-platform/logs"),
+        ("get", "/api/settings"),
+        ("get", "/api/users"),
+    ]:
+        assert getattr(client, method)(path, headers=H).status_code == 403, path
+
+
+def test_user_management_and_last_admin(client):
+    setup_admin(client)
+    users = client.get("/api/users", headers=H).json()
+    admin_id = users[0]["id"]
+    assert (
+        client.post(
+            "/api/users", headers=H, json={"username": "alex", "password": "whatever1"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/users", headers=H, json={"username": "bad name!", "password": "whatever1"}
+        ).status_code
+        == 400
+    )
+    sam = client.post(
+        "/api/users", headers=H, json={"username": "sam", "password": "member pass"}
+    ).json()
+    assert sam["role"] == "member"
+    assert (
+        client.patch(f"/api/users/{admin_id}", headers=H, json={"role": "member"}).status_code
+        == 400
+    )
+    assert client.delete(f"/api/users/{admin_id}", headers=H).status_code == 400
+    assert (
+        client.patch(f"/api/users/{sam['id']}", headers=H, json={"role": "admin"}).json()["role"]
+        == "admin"
+    )
+    client.patch(f"/api/users/{sam['id']}", headers=H, json={"password": "new pass 123"})
+    assert client.delete(f"/api/users/{sam['id']}", headers=H).status_code == 204
+    assert [u["username"] for u in client.get("/api/users", headers=H).json()] == ["alex"]
+
+
+def test_change_own_password_ends_other_sessions(client, make_client):
+    setup_admin(client)
+    with make_client() as other:  # a second browser, signed in as the same user
+        other.post("/api/auth/login", json={"username": "alex", "password": "correct horse"})
+        assert other.get("/api/apps").status_code == 200
+        bad = client.put(
+            "/api/auth/password", headers=H, json={"current": "wrong", "new": "brand new pass"}
+        )
+        assert bad.status_code == 400
+        ok = client.put(
+            "/api/auth/password",
+            headers=H,
+            json={"current": "correct horse", "new": "brand new pass"},
+        )
+        assert ok.status_code == 200
+        assert client.get("/api/apps").status_code == 200  # this browser stays signed in
+        assert other.get("/api/apps").status_code == 401  # the other one is signed out

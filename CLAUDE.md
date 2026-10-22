@@ -10,6 +10,9 @@ GitHub, installs them as containers through the Docker Engine API, and wires the
   doc in sync, and stay backwards compatible within `schema: 1`.
 - Apps talk to each other only through their APIs (e.g. the AI Platform's `/v1`), using the
   URL/key the hub passes in. Don't add app-specific logic to the hub; extend the manifest.
+- Auth: `auth.py` (accounts, scrypt passwords, sessions, `current_user`/`require_admin`) and
+  `auth_routes.py`. Routes on `routes.router` are for any signed-in user; `routes.admin` is admin-only.
+  Keep the CSRF header check for cookie-signed changes.
 - Never return secret values (tokens, generated keys) from the API; `_public_app` masks them.
 - Tests use fakes for Docker and GitHub (`backend/tests/fakes.py`); new Docker calls need a
   fake endpoint. Checks: `ruff check . && ruff format --check . && pytest` in `backend/`;

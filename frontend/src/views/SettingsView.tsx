@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { getPref, setPref, type Api, type HubSettings, type SystemInfo } from "../api";
+import type { Api, HubSettings, SystemInfo } from "../api";
 
-type Props = { api: Api; onError: (e: unknown) => void; onSignOut: () => void };
-type Theme = "dark" | "light" | "system";
+type Props = { api: Api; onError: (e: unknown) => void };
 
-export function SettingsView({ api, onError, onSignOut }: Props) {
+export function SettingsView({ api, onError }: Props) {
   const [settings, setSettings] = useState<HubSettings | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
 
@@ -48,19 +47,12 @@ export function SettingsView({ api, onError, onSignOut }: Props) {
         )}
       </section>
 
-      <Appearance />
-
       <section className="card setting">
-        <h2>API key</h2>
+        <h2>Hub API key</h2>
         <p className="muted small">
-          This browser remembers the hub API key you signed in with. If you change it on the server (<code>AMY_API_KEY</code>), sign out
-          and sign in with the new one.
+          People sign in with their accounts (Users). The hub API key (<code>/data/secrets/api_key</code>) is only for scripts and
+          tools calling the hub's API, and acts as an admin.
         </p>
-        <div>
-          <button className="secondary" onClick={onSignOut}>
-            Sign out of this browser
-          </button>
-        </div>
       </section>
 
       <p className="muted small">Amy-WorkspAIce Hub v{settings.version}</p>
@@ -205,28 +197,6 @@ function ExternalAi({ api, settings, onChange }: { api: Api; settings: HubSettin
         </form>
       )}
       {error && <p className="error small">{error}</p>}
-    </section>
-  );
-}
-
-function Appearance() {
-  const [theme, setTheme] = useState<Theme>(() => (getPref("theme") as Theme) || "dark");
-  const choose = (t: Theme) => {
-    setTheme(t);
-    setPref("theme", t);
-    if (t === "system") document.documentElement.removeAttribute("data-theme");
-    else document.documentElement.setAttribute("data-theme", t);
-  };
-  return (
-    <section className="card setting">
-      <h2>Appearance</h2>
-      <div className="segmented" role="radiogroup" aria-label="Theme">
-        {(["dark", "light", "system"] as Theme[]).map((t) => (
-          <button key={t} role="radio" aria-checked={theme === t} className={theme === t ? "active" : ""} onClick={() => choose(t)}>
-            {t === "system" ? "Match system" : t[0].toUpperCase() + t.slice(1)}
-          </button>
-        ))}
-      </div>
     </section>
   );
 }

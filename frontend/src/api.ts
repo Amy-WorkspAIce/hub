@@ -1,6 +1,4 @@
-// Client for the hub API.
-
-const KEY_STORAGE = "amy.hub.apiKey";
+// Client for the hub API. Signed-in browsers use the session cookie the hub sets.
 
 function storageGet(key: string): string {
   try {
@@ -18,22 +16,22 @@ function storageSet(key: string, value: string): void {
   }
 }
 
-export const getApiKey = () => storageGet(KEY_STORAGE);
-export const setApiKey = (key: string) => storageSet(KEY_STORAGE, key);
 export const getPref = (name: string) => storageGet(`amy.hub.${name}`);
 export const setPref = (name: string, value: string) => storageSet(`amy.hub.${name}`, value);
 
 export class AuthError extends Error {}
 
-export class Api {
-  constructor(private key: string) {}
+export type User = { id: string; username: string; role: "admin" | "member"; created_at?: number };
 
+export class Api {
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const resp = await fetch(path, {
       ...init,
-      headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json", ...init.headers },
+      credentials: "same-origin",
+      // The hub only accepts cookie-signed changes that carry this header (cross-site pages can't add it).
+      headers: { "Content-Type": "application/json", "x-amy-hub": "1", ...init.headers },
     });
-    if (resp.status === 401) throw new AuthError("Invalid API key");
+    if (resp.status === 401) throw new AuthError("Your session ended. Sign in again.");
     if (!resp.ok) {
       let detail = await resp.text();
       try {
@@ -45,6 +43,21 @@ export class Api {
     }
     return (resp.status === 204 ? undefined : await resp.json()) as T;
   }
+
+  authStatus = () => this.request<{ setup_required: boolean; user: User | null }>("/api/auth/status");
+  setup = (apiKey: string, username: string, password: string) =>
+    this.request<{ user: User }>("/api/auth/setup", { method: "POST", body: JSON.stringify({ api_key: apiKey, username, password }) });
+  login = (username: string, password: string) =>
+    this.request<{ user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+  logout = () => this.request<unknown>("/api/auth/logout", { method: "POST" });
+  changePassword = (current: string, next: string) =>
+    this.request<unknown>("/api/auth/password", { method: "PUT", body: JSON.stringify({ current, new: next }) });
+  users = () => this.request<User[]>("/api/users");
+  createUser = (username: string, password: string, role: string) =>
+    this.request<User>("/api/users", { method: "POST", body: JSON.stringify({ username, password, role }) });
+  updateUser = (id: string, patch: { role?: string; password?: string }) =>
+    this.request<User>(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  deleteUser = (id: string) => this.request<void>(`/api/users/${id}`, { method: "DELETE" });
 
   system = () => this.request<SystemInfo>("/api/system");
   catalog = (refresh = false) => this.request<CatalogResponse>(`/api/catalog${refresh ? "?refresh=true" : ""}`);

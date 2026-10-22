@@ -6,13 +6,16 @@ from pydantic import BaseModel, Field
 
 from app import __version__
 from app.apps import AppError, AppManager, Job
+from app.auth import current_user, require_admin
 from app.catalog import Catalog, Discovery, GitHubError, token_info
 from app.docker import DockerError
-from app.security import require_api_key
 from app.store import InstalledApp, Store
 
 public = APIRouter()
-router = APIRouter(prefix="/api", dependencies=[Depends(require_api_key)])
+# Any signed-in user: see and open apps.
+router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
+# Admins (or the API key): everything that changes the hub or reveals its settings.
+admin = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
 
 
 @public.get("/health")
@@ -70,7 +73,7 @@ async def system(request: Request) -> dict:
 # ------------------------------------------------------------------ catalog
 
 
-@router.get("/catalog")
+@admin.get("/catalog")
 async def catalog(request: Request, refresh: bool = False) -> dict:
     cat: Catalog = await _discovery(request).get(refresh)
     installed = _store(request).apps()
@@ -185,7 +188,7 @@ class InstallRequest(BaseModel):
     host_port: int | None = Field(default=None, ge=1, le=65535)
 
 
-@router.post("/apps", status_code=202)
+@admin.post("/apps", status_code=202)
 async def install(request: Request, body: InstallRequest) -> dict:
     manifest = await _find(request, body.id)
     if manifest is None:
@@ -199,13 +202,13 @@ async def install(request: Request, body: InstallRequest) -> dict:
     return {"job": _job(job)}
 
 
-@router.post("/apps/check-updates")
+@admin.post("/apps/check-updates")
 async def check_updates(request: Request) -> dict:
     results = await _manager(request).check_updates(request.app.state.http)
     return {"updates": results}
 
 
-@router.post("/apps/{app_id}/{action}")
+@admin.post("/apps/{app_id}/{action}")
 async def app_action(request: Request, app_id: str, action: str) -> dict:
     manager = _manager(request)
     try:
@@ -227,7 +230,7 @@ async def app_action(request: Request, app_id: str, action: str) -> dict:
     return {"ok": True}
 
 
-@router.delete("/apps/{app_id}")
+@admin.delete("/apps/{app_id}")
 async def uninstall(request: Request, app_id: str, delete_data: bool = False) -> dict:
     try:
         notes = await _manager(request).uninstall(app_id, delete_data)
@@ -247,7 +250,7 @@ async def credentials(request: Request, app_id: str) -> dict:
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.get("/apps/{app_id}/logs")
+@admin.get("/apps/{app_id}/logs")
 async def logs(request: Request, app_id: str, tail: int = 200) -> dict:
     try:
         text = await _manager(request).logs(app_id, max(1, min(tail, 2000)))
@@ -261,7 +264,7 @@ async def logs(request: Request, app_id: str, tail: int = 200) -> dict:
 # ------------------------------------------------------------------ settings
 
 
-@router.get("/settings")
+@admin.get("/settings")
 async def get_settings(request: Request) -> dict:
     s = _store(request).settings()
     env_token = bool(request.app.state.settings.github_token)
@@ -283,7 +286,7 @@ class TokenRequest(BaseModel):
     token: str = Field(min_length=10, max_length=500)
 
 
-@router.put("/settings/github")
+@admin.put("/settings/github")
 async def save_github(request: Request, body: TokenRequest) -> dict:
     try:
         info = await token_info(request.app.state.http, body.token.strip())
@@ -299,7 +302,7 @@ async def save_github(request: Request, body: TokenRequest) -> dict:
     return await get_settings(request)
 
 
-@router.delete("/settings/github")
+@admin.delete("/settings/github")
 async def delete_github(request: Request) -> dict:
     _store(request).update_settings(
         github_token=None, github_user=None, github_scopes=None, github_kind=None
@@ -313,7 +316,7 @@ class ServiceRequest(BaseModel):
     key: str = Field(min_length=4, max_length=500)
 
 
-@router.put("/settings/ai")
+@admin.put("/settings/ai")
 async def save_external_ai(request: Request, body: ServiceRequest) -> dict:
     """Connect an AI Platform the hub didn't install (e.g. one already running)."""
     url = body.url.rstrip("/")
@@ -336,7 +339,7 @@ async def save_external_ai(request: Request, body: ServiceRequest) -> dict:
     return await get_settings(request)
 
 
-@router.delete("/settings/ai")
+@admin.delete("/settings/ai")
 async def delete_external_ai(request: Request) -> dict:
     store = _store(request)
     services = store.settings().get("services", {})

@@ -13,6 +13,9 @@ pick as their own containers, connects them to each other, and keeps them update
   persistent data, and the NVIDIA GPU passed through when the app needs it.
 - **Automatic wiring.** Installing the AI Platform generates its API key; apps that need AI get
   its address and key passed in. Already running an AI Platform? Connect it in Settings.
+- **Accounts:** on first start, enter the API key from the logs once to create the admin
+  account; after that people sign in with a username and password. Admins add people as
+  **admins** (manage apps, settings, users) or **members** (see and open apps).
 - **Update alerts:** the hub checks GitHub's registry for newer images of each installed app
   (on start, every 6 hours, or on demand) and badges the ones with an update.
 - **Manage everything:** open (signs you in with the key the hub generated), copy an app's API
@@ -43,6 +46,9 @@ docker logs amy-hub   # shows the API key on first start
 
 Or use `deploy/docker/docker-compose.yml`.
 
+Open `http://<host>:8480`: the first visit asks for that API key once and creates your admin
+account.
+
 > While this repo is private, its image is too: run `docker login ghcr.io` (username: your
 > GitHub user, password: a classic token with `read:packages`) on the host first.
 
@@ -50,8 +56,13 @@ Or use `deploy/docker/docker-compose.yml`.
 
 The hub talks to Docker through its socket, which is root-level access to the host's Docker
 (the same as Portainer or Umbrel). Its API needs the hub API key, secrets live in
-`/data/secrets` with owner-only permissions, and secret values (API keys, tokens) are never
-sent back to the browser.
+`/data/secrets` with owner-only permissions, and secret values (tokens) are only revealed to
+admins and members who open an app. Passwords are scrypt-hashed; sessions are HttpOnly
+cookies (stored hashed), cookie-signed changes need a custom header (no cross-site requests),
+and failed sign-ins are rate limited. The API key remains for scripts (bearer token, admin).
+
+Members who open an app currently get that app's full access (apps don't know hub users
+yet); per-person access inside apps comes with suite-wide sign-in.
 
 ## Configuration
 

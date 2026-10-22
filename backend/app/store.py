@@ -53,6 +53,19 @@ class Store:
             json.dump(data, f, indent=2)
         os.replace(tmp, path)
 
+    # ------------------------------------------------------------- generic files
+
+    def read(self, name: str) -> dict[str, Any]:
+        return self._read(name)
+
+    def update(self, name: str, change) -> dict[str, Any]:
+        """Read, change in place (``change(data)``) and write a file, atomically."""
+        with self._lock:
+            data = self._read(name)
+            change(data)
+            self._write(name, data)
+            return data
+
     # ------------------------------------------------------------- settings
 
     def settings(self) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 [project]
 name = "amy-hub"
-version = "0.3.0"
+version = "0.4.0"
 description = "Amy-WorkspAIce hub: install, connect and launch the suite's apps."
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.11"
@@ -33,7 +33,7 @@ select = ["E", "F", "I", "B", "UP", "S"]
 ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S105", "S106", "E501"]
+"tests/*" = ["S105", "S106", "S107", "E501"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["fastapi.Depends"]

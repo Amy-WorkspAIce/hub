@@ -2,12 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import type { Api, AppsResponse, CatalogApp, CatalogResponse, InstalledApp, Job } from "../api";
 import { Icon } from "../icons";
 
-type Props = { api: Api; onError: (e: unknown) => void; onOpenSettings: () => void; onUpdates?: (count: number) => void };
+type Props = {
+  api: Api;
+  admin: boolean;
+  onError: (e: unknown) => void;
+  onOpenSettings: () => void;
+  onUpdates?: (count: number) => void;
+};
 
 const SERVICE_NAMES: Record<string, string> = { ai: "an AI Platform" };
 
 /** Installed apps (open, start/stop, update, logs, uninstall) and the catalog to install from. */
-export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
+export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Props) {
   const [checking, setChecking] = useState(false);
   const [apps, setApps] = useState<AppsResponse | null>(null);
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
@@ -53,8 +59,8 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
 
   useEffect(() => {
     void loadApps();
-    void loadCatalog();
-  }, [loadApps, loadCatalog]);
+    if (admin) void loadCatalog();
+  }, [loadApps, loadCatalog, admin]);
 
   // Poll quickly while something is installing or updating.
   const busy = !!apps && [...apps.apps.map((a) => a.job), ...apps.pending.map((p) => p.job)].some((j) => j && !j.done);
@@ -65,7 +71,7 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
   // When a job finishes, the catalog's "installed" flags change.
   const [wasBusy, setWasBusy] = useState(false);
   useEffect(() => {
-    if (wasBusy && !busy) void loadCatalog();
+    if (wasBusy && !busy && admin) void loadCatalog();
     setWasBusy(busy);
   }, [busy, wasBusy, loadCatalog]);
 
@@ -90,11 +96,14 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
     }
   }
 
-  if (!apps || !catalog) return <div className="page"><p className="muted">Loading…</p></div>;
+  if (!apps || (admin && !catalog)) return <div className="page"><p className="muted">Loading…</p></div>;
 
   const pending = apps.pending.filter((p) => !p.job.done || p.job.error);
-  const available = catalog.apps.filter((a) => !a.installed);
-  const names = Object.fromEntries(catalog.apps.map((a) => [a.manifest.id, a.manifest.name]));
+  const available = catalog ? catalog.apps.filter((a) => !a.installed) : [];
+  const names = Object.fromEntries([
+    ...apps.apps.map((a) => [a.id, a.name]),
+    ...(catalog?.apps ?? []).map((a) => [a.manifest.id, a.manifest.name]),
+  ]);
 
   return (
     <div className="page">
@@ -112,7 +121,7 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
       <section>
         <div className="section-head">
           <h2 className="label">Installed</h2>
-          {apps.apps.length > 0 && (
+          {admin && apps.apps.length > 0 && (
             <button className="link small" disabled={checking} onClick={() => void checkUpdates()}>
               <Icon name="download" size={14} /> {checking ? "Checking…" : "Check for updates"}
               {apps.updates_checked_at && !checking && <span className="muted"> · last checked {ago(apps.updates_checked_at)}</span>}
@@ -120,7 +129,9 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
           )}
         </div>
         {apps.apps.length === 0 && pending.length === 0 ? (
-          <p className="muted">Nothing installed yet. Pick an app below; start with the AI Platform.</p>
+          <p className="muted">
+            {admin ? "Nothing installed yet. Pick an app below; start with the AI Platform." : "No apps are installed yet. Ask an admin."}
+          </p>
         ) : (
           <div className="app-list">
             {apps.apps.map((a) => (
@@ -128,6 +139,7 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
                 key={a.id}
                 api={api}
                 app={a}
+                admin={admin}
                 onAction={act}
                 onLogs={() => setLogsFor(a)}
                 onUninstall={() => void uninstall(a)}
@@ -145,7 +157,7 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
             ))}
           </div>
         )}
-        {apps.services.ai && (
+        {admin && apps.services.ai && (
           <p className="muted small">
             Apps that need AI use {apps.services.ai.source === "external" ? "the AI Platform connected in Settings" : names[apps.services.ai.source] ?? apps.services.ai.source}{" "}
             (<code>{apps.services.ai.url}</code>).
@@ -153,6 +165,7 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
         )}
       </section>
 
+      {admin && catalog && (
       <section>
         <div className="section-head">
           <h2 className="label">Available</h2>
@@ -223,6 +236,7 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
           </details>
         )}
       </section>
+      )}
 
       {installing && (
         <InstallDialog
@@ -247,6 +261,7 @@ export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
 function InstalledCard({
   api,
   app,
+  admin,
   onAction,
   onLogs,
   onUninstall,
@@ -254,6 +269,7 @@ function InstalledCard({
 }: {
   api: Api;
   app: InstalledApp;
+  admin: boolean;
   onAction: (a: InstalledApp, action: "start" | "stop" | "restart" | "update") => void;
   onLogs: () => void;
   onUninstall: () => void;
@@ -270,7 +286,7 @@ function InstalledCard({
         <strong>{app.name}</strong>
         <span className={`chip-status ${running ? "ok" : "off"}`}>{running ? "Running" : app.state === "missing" ? "Missing" : "Stopped"}</span>
         {variant && app.variants.length > 1 && <span className="tag">{variant.name}</span>}
-        {app.update_available && (
+        {admin && app.update_available && (
           <span className="update-badge" title="A newer version is published. Update keeps your data and settings.">
             <Icon name="download" size={12} /> Update available
           </span>
@@ -308,6 +324,8 @@ function InstalledCard({
             <Icon name="external" size={14} /> Open
           </a>
         )}
+        {admin && (
+        <>
         {running ? (
           <button className="link" disabled={busy} onClick={() => onAction(app, "stop")}>
             <Icon name="stop" size={14} /> Stop
@@ -357,6 +375,8 @@ function InstalledCard({
         <button className="link danger" disabled={busy} onClick={onUninstall}>
           <Icon name="trash" size={14} /> Uninstall
         </button>
+        </>
+        )}
       </div>
     </div>
   );
