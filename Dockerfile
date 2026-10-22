@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir /app/backend
 COPY --from=frontend /src/dist /app/static
 # Runs as root: talking to the Docker socket needs it (the socket's group differs per host).
 EXPOSE 8480
-LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/logos/amy-workspaice-app-icon-512.png" \n      net.unraid.docker.webui="http://[IP]:[PORT:8480]/"
+LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/logos/amy-workspaice-app-icon-512.png" net.unraid.docker.webui="http://[IP]:[PORT:8480]/"
 VOLUME /data
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8480/health')"
