@@ -44,6 +44,7 @@ For development, drop manifests into `<hub data>/apps.d/*.json`; they show up as
 | `settings` | Environment variables to ask for at install. `secret: true` hides the value in the UI; `variants: ["slim"]` asks only for those variants. |
 | `provides` | Services this app offers other apps. `{"ai": {"key_env": "AMY_API_KEY"}}`: the hub generates a key into `AMY_API_KEY`. |
 | `requires` | Services this app needs. The hub sets `url_env` to the provider's URL (`http://ai-platform:8484` when installed through the hub, or an external AI Platform from Settings) and `key_env` to its key. Required services must exist before install; **Update** reconnects them. |
+| `key_env` | The env var holding the app's own API key. The hub generates it at install (or on the next **Update**), the **Open** button signs the user in with it (`#amy-key=<key>` in the URL; apps should read it, store it and strip it), and **Copy API key** reveals it. |
 | `available` | `false` lists the app as "Coming soon" (no image published yet). |
 
 Apps should serve `GET /health` and read everything from environment variables. Data written

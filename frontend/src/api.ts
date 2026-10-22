@@ -55,6 +55,7 @@ export class Api {
     this.request<{ ok?: boolean; job?: Job }>(`/api/apps/${id}/${action}`, { method: "POST" });
   uninstall = (id: string, deleteData: boolean) =>
     this.request<{ notes: string[] }>(`/api/apps/${id}?delete_data=${deleteData}`, { method: "DELETE" });
+  credentials = (id: string) => this.request<{ key: string; port: number }>(`/api/apps/${id}/credentials`);
   logs = (id: string) => this.request<{ logs: string }>(`/api/apps/${id}/logs?tail=300`);
   settings = () => this.request<HubSettings>("/api/settings");
   saveGithubToken = (token: string) =>
@@ -118,6 +119,7 @@ export type InstalledApp = {
   gpu: boolean;
   provides: string[];
   requires: string[];
+  has_key: boolean;
   settings: Record<string, string>;
   state: string;
   status: string;

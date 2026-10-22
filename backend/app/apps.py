@@ -22,6 +22,10 @@ log = logging.getLogger(__name__)
 LABEL = "amy.hub.app"
 
 
+def new_key() -> str:
+    return "amy-" + secrets.token_urlsafe(32)
+
+
 class AppError(Exception):
     """A problem the user can fix (shown as a 400)."""
 
@@ -134,8 +138,8 @@ class AppManager:
                 raise AppError(f"{s.label} is required")
             if value:
                 env[s.name] = value
-        for provided in manifest.provides.values():
-            env[provided.key_env] = "amy-" + secrets.token_urlsafe(32)
+        for name in manifest.generated_keys():
+            env[name] = new_key()
         for name, req in manifest.requires.items():
             endpoint = self.service(name)
             if endpoint is None:
@@ -282,6 +286,9 @@ class AppManager:
                 manifest = None  # the variant was dropped; keep running what we have
             else:
                 app.manifest = manifest
+        # Apps installed before they declared a key get one now.
+        for name in app.manifest.generated_keys():
+            app.env.setdefault(name, new_key())
         # Reconnect required services, in case the provider was installed or replaced since.
         others = {k: v for k, v in self.store.apps().items() if k != app_id}
         for name, req in app.manifest.requires.items():
@@ -348,6 +355,17 @@ class AppManager:
     async def logs(self, app_id: str, tail: int = 200) -> str:
         self._get(app_id)
         return await self.docker.logs(self.container(app_id), tail)
+
+    def credentials(self, app_id: str) -> dict:
+        """The app's own API key, for signing in to its web UI (the hub's Open button)."""
+        app = self._get(app_id)
+        name = app.manifest.own_key_env()
+        key = app.env.get(name) if name else None
+        if not key:
+            raise AppError(
+                f"{app.manifest.name} doesn't use a hub-managed key. Update it, or see its logs."
+            )
+        return {"key": key, "port": app.host_port}
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

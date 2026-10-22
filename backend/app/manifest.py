@@ -78,6 +78,9 @@ class AppManifest(BaseModel):
     settings: list[Setting] = []
     provides: dict[str, Provides] = {}
     requires: dict[str, Requires] = {}
+    # The env var holding the app's own API key (for its web UI and API). The hub generates
+    # it, so its Open button can sign the user in and other apps can be handed the key.
+    key_env: str | None = Field(default=None, pattern=ENV_NAME)
     # False while an app is listed but has no published image yet.
     available: bool = True
 
@@ -91,6 +94,17 @@ class AppManifest(BaseModel):
         if len(ids) != len(set(ids)):
             raise ValueError("variant ids must be unique")
         return self
+
+    def own_key_env(self) -> str | None:
+        """Where the app's own key lives: ``key_env``, else the key of a service it provides."""
+        if self.key_env:
+            return self.key_env
+        return next((p.key_env for p in self.provides.values()), None)
+
+    def generated_keys(self) -> set[str]:
+        return {p.key_env for p in self.provides.values()} | (
+            {self.key_env} if self.key_env else set()
+        )
 
     def variant(self, variant_id: str | None) -> Variant:
         if variant_id is None:

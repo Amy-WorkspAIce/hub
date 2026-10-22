@@ -101,7 +101,15 @@ export function AppsView({ api, onError, onOpenSettings }: Props) {
         ) : (
           <div className="app-list">
             {apps.apps.map((a) => (
-              <InstalledCard key={a.id} app={a} onAction={act} onLogs={() => setLogsFor(a)} onUninstall={() => void uninstall(a)} />
+              <InstalledCard
+                key={a.id}
+                api={api}
+                app={a}
+                onAction={act}
+                onLogs={() => setLogsFor(a)}
+                onUninstall={() => void uninstall(a)}
+                onError={onError}
+              />
             ))}
             {pending.map((p) => (
               <div key={p.id} className="card app-card">
@@ -214,16 +222,21 @@ export function AppsView({ api, onError, onOpenSettings }: Props) {
 }
 
 function InstalledCard({
+  api,
   app,
   onAction,
   onLogs,
   onUninstall,
+  onError,
 }: {
+  api: Api;
   app: InstalledApp;
   onAction: (a: InstalledApp, action: "start" | "stop" | "restart" | "update") => void;
   onLogs: () => void;
   onUninstall: () => void;
+  onError: (e: unknown) => void;
 }) {
+  const [copied, setCopied] = useState(false);
   const running = app.state === "running";
   const busy = !!app.job && !app.job.done;
   const variant = app.variants.find((v) => v.id === app.variant);
@@ -241,9 +254,32 @@ function InstalledCard({
       </p>
       {app.job && (!app.job.done || app.job.error || app.job.warning) && <JobProgress job={app.job} />}
       <div className="app-actions">
-        <a className={`button secondary ${running ? "" : "disabled"}`} href={url} target="_blank" rel="noreferrer">
-          <Icon name="external" size={14} /> Open
-        </a>
+        {app.has_key ? (
+          <button
+            className="secondary"
+            disabled={!running}
+            title="Opens the app and signs you in with the key the hub generated"
+            onClick={async () => {
+              // Open the tab now (a popup opened after an await gets blocked), then sign in.
+              const tab = window.open("about:blank", "_blank");
+              try {
+                const { key } = await api.credentials(app.id);
+                const target = `${url}/#amy-key=${encodeURIComponent(key)}`;
+                if (tab) tab.location.href = target;
+                else window.location.href = target;
+              } catch (e) {
+                tab?.close();
+                onError(e);
+              }
+            }}
+          >
+            <Icon name="external" size={14} /> Open
+          </button>
+        ) : (
+          <a className={`button secondary ${running ? "" : "disabled"}`} href={url} target="_blank" rel="noreferrer">
+            <Icon name="external" size={14} /> Open
+          </a>
+        )}
         {running ? (
           <button className="link" disabled={busy} onClick={() => onAction(app, "stop")}>
             <Icon name="stop" size={14} /> Stop
@@ -262,6 +298,29 @@ function InstalledCard({
         <button className="link" onClick={onLogs}>
           <Icon name="logs" size={14} /> Logs
         </button>
+        {app.has_key && (
+          <button
+            className="link"
+            title="Copy this app's API key (for other tools and scripts)"
+            onClick={async () => {
+              try {
+                const { key } = await api.credentials(app.id);
+                if (navigator.clipboard && window.isSecureContext) {
+                  await navigator.clipboard.writeText(key);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                } else {
+                  // Plain http on the LAN: browsers don't allow clipboard access, so show it to copy.
+                  window.prompt(`${app.name} API key (select and copy):`, key);
+                }
+              } catch (e) {
+                onError(e);
+              }
+            }}
+          >
+            <Icon name="lock" size={14} /> {copied ? "Copied" : "Copy API key"}
+          </button>
+        )}
         <button className="link danger" disabled={busy} onClick={onUninstall}>
           <Icon name="trash" size={14} /> Uninstall
         </button>

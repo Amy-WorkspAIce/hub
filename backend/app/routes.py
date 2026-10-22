@@ -119,7 +119,7 @@ async def _find(request: Request, app_id: str):
 def _public_app(app: InstalledApp, state: dict | None, job: Job | None) -> dict:
     m = app.manifest
     secret_names = {s.name for s in m.settings if s.secret}
-    secret_names |= {p.key_env for p in m.provides.values()}
+    secret_names |= m.generated_keys()
     secret_names |= {r.key_env for r in m.requires.values()}
     return {
         "id": app.id,
@@ -131,6 +131,7 @@ def _public_app(app: InstalledApp, state: dict | None, job: Job | None) -> dict:
         "host_port": app.host_port,
         "gpu": app.gpu,
         "provides": list(m.provides),
+        "has_key": bool(m.own_key_env() and app.env.get(m.own_key_env() or "")),
         "requires": list(m.requires),
         "settings": {
             k: ("••••••" if k in secret_names else v)
@@ -222,6 +223,15 @@ async def uninstall(request: Request, app_id: str, delete_data: bool = False) ->
     except DockerError as exc:
         raise HTTPException(502, str(exc)) from exc
     return {"notes": notes}
+
+
+@router.get("/apps/{app_id}/credentials")
+async def credentials(request: Request, app_id: str) -> dict:
+    """The app's API key (the hub generated it), so Open can sign the user in."""
+    try:
+        return _manager(request).credentials(app_id)
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/apps/{app_id}/logs")

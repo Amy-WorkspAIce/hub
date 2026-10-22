@@ -251,3 +251,37 @@ def test_settings_scoped_to_variants(client, docker, github):
     wait_job(client, "ai-platform")
     env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
     assert "AMY_OLLAMA_URL" not in env
+
+
+def test_hub_managed_keys_and_credentials(client, docker, github):
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    ai_env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
+    creds = client.get("/api/apps/ai-platform/credentials", headers=AUTH).json()
+    assert creds == {"key": ai_env["AMY_API_KEY"], "port": 8484}
+    assert client.get("/api/apps/ai-platform/credentials").status_code == 401  # needs the hub key
+
+    # Tavern declares its own key: the hub generates it too (separate from the AI key it's handed).
+    github.manifests["Amy-WorkspAIce/tavern"] = {**TAVERN_MANIFEST, "key_env": "AMY_API_KEY"}
+    client.get("/api/catalog?refresh=true", headers=AUTH)
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    wait_job(client, "tavern")
+    tenv = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    assert tenv["AMY_API_KEY"].startswith("amy-") and tenv["AMY_API_KEY"] != tenv["AMY_AI_KEY"]
+    apps = {a["id"]: a for a in client.get("/api/apps", headers=AUTH).json()["apps"]}
+    assert apps["tavern"]["has_key"] and apps["tavern"]["settings"]["AMY_API_KEY"] == "••••••"
+
+
+def test_update_adds_a_key_to_older_installs(client, docker, github):
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})  # manifest without key_env
+    wait_job(client, "tavern")
+    assert client.get("/api/apps/tavern/credentials", headers=AUTH).status_code == 400
+    github.manifests["Amy-WorkspAIce/tavern"] = {**TAVERN_MANIFEST, "key_env": "AMY_API_KEY"}
+    client.get("/api/catalog?refresh=true", headers=AUTH)
+    client.post("/api/apps/tavern/update", headers=AUTH)
+    wait_job(client, "tavern")
+    assert client.get("/api/apps/tavern/credentials", headers=AUTH).json()["key"].startswith("amy-")

@@ -13,8 +13,9 @@ pick as their own containers, connects them to each other, and keeps them update
   persistent data, and the NVIDIA GPU passed through when the app needs it.
 - **Automatic wiring.** Installing the AI Platform generates its API key; apps that need AI get
   its address and key passed in. Already running an AI Platform? Connect it in Settings.
-- **Manage everything:** open, start/stop, restart, update (data and settings are kept), logs,
-  uninstall (keep or delete data).
+- **Manage everything:** open (signs you in with the key the hub generated), copy an app's API
+  key, start/stop, restart, update (data and settings are kept), logs, uninstall (keep or
+  delete data).
 
 > **Status: early development (v0.1).** Apps today: AI Platform. Tavern is listed as coming
 > soon.
