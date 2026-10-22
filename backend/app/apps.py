@@ -20,6 +20,9 @@ from app.store import InstalledApp, Store
 
 log = logging.getLogger(__name__)
 
+# The suite icon, from the public brand repo (app repos may be private, so their raw files
+# aren't reachable without a token).
+DEFAULT_ICON = "https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/logos/amy-workspaice-app-icon-512.png"
 LABEL = "amy.hub.app"
 
 
@@ -253,7 +256,13 @@ class AppManager:
             "Image": f"{m.image}:{variant.tag}",
             "Env": [f"{k}={v}" for k, v in sorted(app.env.items())],
             "ExposedPorts": {port: {}},
-            "Labels": {LABEL: app.id, "amy.hub.variant": variant.id},
+            "Labels": {
+                LABEL: app.id,
+                "amy.hub.variant": variant.id,
+                # Unraid's Docker page shows these for containers it didn't create itself.
+                "net.unraid.docker.icon": m.icon or DEFAULT_ICON,
+                "net.unraid.docker.webui": f"http://[IP]:[PORT:{app.host_port}]/",
+            },
             "HostConfig": host,
             "NetworkingConfig": {"EndpointsConfig": {self.settings.network: {"Aliases": [app.id]}}},
         }

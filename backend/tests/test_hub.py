@@ -87,6 +87,9 @@ def test_install_ai_platform_then_tavern_is_wired(client, docker, github):
         "Target": "/data",
     }
     assert cfg["NetworkingConfig"]["EndpointsConfig"]["amy-suite"]["Aliases"] == ["ai-platform"]
+    labels = cfg["Labels"]
+    assert labels["net.unraid.docker.icon"].endswith(".png")  # Unraid shows the suite icon
+    assert labels["net.unraid.docker.webui"].startswith("http://[IP]:[PORT:")
     # Private GHCR images are pulled with the GitHub token.
     assert docker.pulls[0][2] == {
         "username": "alex",
