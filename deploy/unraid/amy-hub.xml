@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>amy-hub</Name>
+  <Repository>ghcr.io/amy-workspaice/hub:latest</Repository>
+  <Registry>https://github.com/Amy-WorkspAIce/hub/pkgs/container/hub</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/Amy-WorkspAIce/hub/issues</Support>
+  <Project>https://github.com/Amy-WorkspAIce/hub</Project>
+  <Overview>Amy-WorkspAIce Hub: install, connect and launch the Amy-WorkspAIce apps (AI Platform, Tavern, ...) from one place. The hub creates each app as its own container, wires them together (the AI Platform's address and key are passed to apps that need AI), and keeps them updated.&#xD;
+&#xD;
+Needs the Docker socket to manage containers (root-level access to Docker, like Portainer).&#xD;
+API key: printed in the container log on first start and saved to appdata/secrets/api_key.</Overview>
+  <Category>AI: Productivity: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8480]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/Amy-WorkspAIce/hub/main/deploy/unraid/amy-hub.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/Amy-WorkspAIce/ai-platform/main/deploy/unraid/icon.png</Icon>
+  <Config Name="WebUI Port" Target="8480" Default="8480" Mode="tcp" Description="Hub web UI." Type="Port" Display="always" Required="true" Mask="false">8480</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/amy-hub" Mode="rw" Description="Hub settings, secrets and the list of installed apps." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/amy-hub</Config>
+  <Config Name="Docker socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="rw" Description="Lets the hub create and manage the app containers." Type="Path" Display="advanced" Required="true" Mask="false">/var/run/docker.sock</Config>
+  <Config Name="Apps data folder" Target="AMY_APPS_DIR" Default="/mnt/user/appdata/amy" Mode="" Description="Host folder for app data: each app gets a subfolder (e.g. /mnt/user/appdata/amy/ai-platform). Models can be large; consider a cache pool." Type="Variable" Display="always" Required="false" Mask="false">/mnt/user/appdata/amy</Config>
+  <Config Name="API Key" Target="AMY_API_KEY" Default="" Mode="" Description="Optional. Leave blank to auto-generate on first start (see container log)." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="GitHub token" Target="AMY_GITHUB_TOKEN" Default="" Mode="" Description="Optional (can also be set in the hub's Settings): a classic token with repo + read:packages shows private apps you have access to." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID passed to apps for file ownership." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID passed to apps for file ownership." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+</Container>

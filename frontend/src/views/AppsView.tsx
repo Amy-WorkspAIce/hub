@@ -1,0 +1,393 @@
+import { useCallback, useEffect, useState } from "react";
+import type { Api, AppsResponse, CatalogApp, CatalogResponse, InstalledApp, Job } from "../api";
+import { Icon } from "../icons";
+
+type Props = { api: Api; onError: (e: unknown) => void; onOpenSettings: () => void };
+
+const SERVICE_NAMES: Record<string, string> = { ai: "an AI Platform" };
+
+/** Installed apps (open, start/stop, update, logs, uninstall) and the catalog to install from. */
+export function AppsView({ api, onError, onOpenSettings }: Props) {
+  const [apps, setApps] = useState<AppsResponse | null>(null);
+  const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
+  const [installing, setInstalling] = useState<CatalogApp | null>(null);
+  const [logsFor, setLogsFor] = useState<InstalledApp | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadApps = useCallback(async () => {
+    try {
+      setApps(await api.apps());
+    } catch (e) {
+      onError(e);
+    }
+  }, [api, onError]);
+
+  const loadCatalog = useCallback(
+    async (refresh = false) => {
+      setRefreshing(refresh);
+      try {
+        setCatalog(await api.catalog(refresh));
+      } catch (e) {
+        onError(e);
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [api, onError],
+  );
+
+  useEffect(() => {
+    void loadApps();
+    void loadCatalog();
+  }, [loadApps, loadCatalog]);
+
+  // Poll quickly while something is installing or updating.
+  const busy = !!apps && [...apps.apps.map((a) => a.job), ...apps.pending.map((p) => p.job)].some((j) => j && !j.done);
+  useEffect(() => {
+    const t = setInterval(() => void loadApps(), busy ? 1000 : 10000);
+    return () => clearInterval(t);
+  }, [busy, loadApps]);
+  // When a job finishes, the catalog's "installed" flags change.
+  const [wasBusy, setWasBusy] = useState(false);
+  useEffect(() => {
+    if (wasBusy && !busy) void loadCatalog();
+    setWasBusy(busy);
+  }, [busy, wasBusy, loadCatalog]);
+
+  async function act(app: InstalledApp, action: "start" | "stop" | "restart" | "update") {
+    try {
+      await api.action(app.id, action);
+      await loadApps();
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  async function uninstall(app: InstalledApp) {
+    if (!confirm(`Uninstall ${app.name}? Its container is removed; its data is kept unless you choose to delete it next.`)) return;
+    const deleteData = confirm(`Also delete ${app.name}'s data (models, chats, settings)? This can't be undone.\n\nOK = delete data, Cancel = keep it`);
+    try {
+      const { notes } = await api.uninstall(app.id, deleteData);
+      if (notes.length) alert(notes.join("\n\n"));
+      await Promise.all([loadApps(), loadCatalog()]);
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  if (!apps || !catalog) return <div className="page"><p className="muted">Loading…</p></div>;
+
+  const pending = apps.pending.filter((p) => !p.job.done || p.job.error);
+  const available = catalog.apps.filter((a) => !a.installed);
+  const names = Object.fromEntries(catalog.apps.map((a) => [a.manifest.id, a.manifest.name]));
+
+  return (
+    <div className="page">
+      <h1>Apps</h1>
+      {apps.docker_error && (
+        <div className="card notice-card">
+          <strong className="warn">Can't reach Docker.</strong>
+          <p className="muted small">
+            The hub manages apps through Docker. Run it with the Docker socket mounted:{" "}
+            <code>-v /var/run/docker.sock:/var/run/docker.sock</code>. ({apps.docker_error})
+          </p>
+        </div>
+      )}
+
+      <section>
+        <h2 className="label">Installed</h2>
+        {apps.apps.length === 0 && pending.length === 0 ? (
+          <p className="muted">Nothing installed yet. Pick an app below; start with the AI Platform.</p>
+        ) : (
+          <div className="app-list">
+            {apps.apps.map((a) => (
+              <InstalledCard key={a.id} app={a} onAction={act} onLogs={() => setLogsFor(a)} onUninstall={() => void uninstall(a)} />
+            ))}
+            {pending.map((p) => (
+              <div key={p.id} className="card app-card">
+                <div className="app-head">
+                  <strong>{names[p.id] ?? p.id}</strong>
+                  <span className="chip-status">{p.job.error ? "Failed" : "Installing"}</span>
+                </div>
+                <JobProgress job={p.job} />
+              </div>
+            ))}
+          </div>
+        )}
+        {apps.services.ai && (
+          <p className="muted small">
+            Apps that need AI use {apps.services.ai.source === "external" ? "the AI Platform connected in Settings" : names[apps.services.ai.source] ?? apps.services.ai.source}{" "}
+            (<code>{apps.services.ai.url}</code>).
+          </p>
+        )}
+      </section>
+
+      <section>
+        <div className="section-head">
+          <h2 className="label">Available</h2>
+          <button className="link small" disabled={refreshing} onClick={() => void loadCatalog(true)}>
+            <Icon name="restart" size={14} /> {refreshing ? "Checking…" : "Check for apps"}
+          </button>
+        </div>
+        {available.length === 0 ? (
+          <p className="muted">Everything available is installed.</p>
+        ) : (
+          <div className="app-list">
+            {available.map((a) => (
+              <div key={a.manifest.id} className="card app-card">
+                <div className="app-head">
+                  <strong>{a.manifest.name}</strong>
+                  {a.source.private && (
+                    <span className="tag" title="Private app: visible because your GitHub token has access">
+                      <Icon name="lock" size={12} /> Private
+                    </span>
+                  )}
+                  {a.source.kind === "local" && <span className="tag">Local</span>}
+                  {a.source.url && (
+                    <a className="small" href={a.source.url} target="_blank" rel="noreferrer" title="Source code">
+                      <Icon name="external" size={14} label="Source code" />
+                    </a>
+                  )}
+                </div>
+                <p className="muted small">{a.manifest.description}</p>
+                {a.missing_services.length > 0 && (
+                  <p className="small warn">
+                    Needs {a.missing_services.map((s) => SERVICE_NAMES[s] ?? s).join(", ")}: install it first, or{" "}
+                    <button className="link small" onClick={onOpenSettings}>
+                      connect an existing one
+                    </button>
+                    .
+                  </p>
+                )}
+                <div className="app-actions">
+                  {a.manifest.available ? (
+                    <button className="secondary" disabled={a.missing_services.length > 0} onClick={() => setInstalling(a)}>
+                      <Icon name="download" size={14} /> Install
+                    </button>
+                  ) : (
+                    <span className="muted small">Coming soon</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {!catalog.token_set && (
+          <p className="muted small">
+            Have access to private apps?{" "}
+            <button className="link small" onClick={onOpenSettings}>
+              Add a GitHub token
+            </button>{" "}
+            and they'll show up here.
+          </p>
+        )}
+        {catalog.problems.length > 0 && (
+          <details className="problems">
+            <summary className="muted small">{catalog.problems.length} problem(s) while checking for apps</summary>
+            <ul className="small muted">
+              {catalog.problems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </section>
+
+      {installing && (
+        <InstallDialog
+          app={installing}
+          onCancel={() => setInstalling(null)}
+          onInstall={async (body) => {
+            try {
+              await api.install(body);
+              setInstalling(null);
+              await loadApps();
+            } catch (e) {
+              onError(e);
+            }
+          }}
+        />
+      )}
+      {logsFor && <LogsDialog api={api} app={logsFor} onClose={() => setLogsFor(null)} />}
+    </div>
+  );
+}
+
+function InstalledCard({
+  app,
+  onAction,
+  onLogs,
+  onUninstall,
+}: {
+  app: InstalledApp;
+  onAction: (a: InstalledApp, action: "start" | "stop" | "restart" | "update") => void;
+  onLogs: () => void;
+  onUninstall: () => void;
+}) {
+  const running = app.state === "running";
+  const busy = !!app.job && !app.job.done;
+  const variant = app.variants.find((v) => v.id === app.variant);
+  const url = `${window.location.protocol}//${window.location.hostname}:${app.host_port}`;
+  return (
+    <div className="card app-card">
+      <div className="app-head">
+        <strong>{app.name}</strong>
+        <span className={`chip-status ${running ? "ok" : "off"}`}>{running ? "Running" : app.state === "missing" ? "Missing" : "Stopped"}</span>
+        {variant && app.variants.length > 1 && <span className="tag">{variant.name}</span>}
+      </div>
+      <p className="muted small">
+        Port {app.host_port} · {app.status}
+        {app.provides.includes("ai") ? " · provides AI to other apps" : ""}
+      </p>
+      {app.job && (!app.job.done || app.job.error || app.job.warning) && <JobProgress job={app.job} />}
+      <div className="app-actions">
+        <a className={`button secondary ${running ? "" : "disabled"}`} href={url} target="_blank" rel="noreferrer">
+          <Icon name="external" size={14} /> Open
+        </a>
+        {running ? (
+          <button className="link" disabled={busy} onClick={() => onAction(app, "stop")}>
+            <Icon name="stop" size={14} /> Stop
+          </button>
+        ) : (
+          <button className="link" disabled={busy} onClick={() => onAction(app, "start")}>
+            <Icon name="play" size={14} /> Start
+          </button>
+        )}
+        <button className="link" disabled={busy || !running} onClick={() => onAction(app, "restart")}>
+          <Icon name="restart" size={14} /> Restart
+        </button>
+        <button className="link" disabled={busy} onClick={() => onAction(app, "update")} title="Download the latest version and recreate the container (data and settings are kept)">
+          <Icon name="download" size={14} /> Update
+        </button>
+        <button className="link" onClick={onLogs}>
+          <Icon name="logs" size={14} /> Logs
+        </button>
+        <button className="link danger" disabled={busy} onClick={onUninstall}>
+          <Icon name="trash" size={14} /> Uninstall
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function JobProgress({ job }: { job: Job }) {
+  if (job.error) return <p className="error small">{job.error}</p>;
+  if (job.done) return job.warning ? <p className="warn small">{job.warning}</p> : null;
+  const pct = job.total ? Math.round((job.completed / job.total) * 100) : 0;
+  return (
+    <div className="job">
+      <span className="muted small">
+        {job.phase}
+        {job.total ? ` · ${(job.completed / 1e9).toFixed(2)} / ${(job.total / 1e9).toFixed(2)} GB` : ""}
+      </span>
+      <div className="progress">
+        <div style={{ width: `${job.total ? pct : 8}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function InstallDialog({
+  app,
+  onCancel,
+  onInstall,
+}: {
+  app: CatalogApp;
+  onCancel: () => void;
+  onInstall: (body: { id: string; variant?: string; settings: Record<string, string>; host_port?: number }) => Promise<void>;
+}) {
+  const m = app.manifest;
+  const [variant, setVariant] = useState(m.variants[0]?.id);
+  const [values, setValues] = useState<Record<string, string>>(Object.fromEntries(m.settings.map((s) => [s.name, s.default])));
+  const [port, setPort] = useState(String(app.suggested_port));
+  const [busy, setBusy] = useState(false);
+  const missing = m.settings.some((s) => s.required && !values[s.name]?.trim());
+
+  return (
+    <div className="dialog-backdrop" onClick={onCancel}>
+      <form
+        className="dialog"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          await onInstall({ id: m.id, variant, settings: values, host_port: Number(port) || undefined });
+          setBusy(false);
+        }}
+      >
+        <h2>Install {m.name}</h2>
+        {m.variants.length > 1 && (
+          <fieldset className="variants">
+            <legend className="label">Version</legend>
+            {m.variants.map((v) => (
+              <label key={v.id} className="variant">
+                <input type="radio" name="variant" checked={variant === v.id} onChange={() => setVariant(v.id)} />
+                <span>
+                  <strong>{v.name}</strong>
+                  {v.description && <span className="muted small"> · {v.description}</span>}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {m.settings.map((s) => (
+          <label key={s.name} className="field">
+            <span>
+              {s.label}
+              {!s.required && <span className="muted small"> (optional)</span>}
+            </span>
+            <input
+              type={s.secret ? "password" : "text"}
+              autoComplete="off"
+              value={values[s.name] ?? ""}
+              onChange={(e) => setValues({ ...values, [s.name]: e.target.value })}
+            />
+            {s.description && <span className="muted small">{s.description}</span>}
+          </label>
+        ))}
+        <label className="field">
+          <span>Port</span>
+          <input inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} />
+          <span className="muted small">Where you'll open {m.name} in the browser. Other apps reach it on the suite's private network.</span>
+        </label>
+        <div className="dialog-actions">
+          <button type="button" className="link" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy || missing}>
+            {busy ? "Starting…" : "Install"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function LogsDialog({ api, app, onClose }: { api: Api; app: InstalledApp; onClose: () => void }) {
+  const [text, setText] = useState("Loading…");
+  const load = useCallback(() => {
+    api
+      .logs(app.id)
+      .then((r) => setText(r.logs || "(no output)"))
+      .catch((e) => setText(e instanceof Error ? e.message : String(e)));
+  }, [api, app.id]);
+  useEffect(() => load(), [load]);
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog wide" onClick={(e) => e.stopPropagation()}>
+        <div className="section-head">
+          <h2>{app.name} logs</h2>
+          <span>
+            <button className="link" onClick={load}>
+              <Icon name="restart" size={14} /> Refresh
+            </button>
+            <button className="link" onClick={onClose}>
+              <Icon name="close" size={14} /> Close
+            </button>
+          </span>
+        </div>
+        <pre className="logs">{text}</pre>
+      </div>
+    </div>
+  );
+}

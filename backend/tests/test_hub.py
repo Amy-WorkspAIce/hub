@@ -1,0 +1,234 @@
+import pytest
+from pydantic import ValidationError
+
+from app.docker import demux
+from app.manifest import AppManifest
+from tests.conftest import AUTH, wait_job
+from tests.fakes import AI_MANIFEST, TAVERN_MANIFEST, FakeGitHub
+
+
+def test_health_is_public_and_api_needs_key(client):
+    assert client.get("/health").json()["status"] == "ok"
+    assert client.get("/api/apps").status_code == 401
+    assert client.get("/api/apps", headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+def test_manifest_validation():
+    m = AppManifest.model_validate(AI_MANIFEST)
+    assert m.variant(None).id == "full" and m.variant("slim").tag == "slim"
+    with pytest.raises(KeyError):
+        m.variant("nope")
+    with pytest.raises(ValidationError):
+        AppManifest.model_validate({**AI_MANIFEST, "id": "Bad Id"})
+    with pytest.raises(ValidationError):
+        AppManifest.model_validate({**AI_MANIFEST, "schema": 2})
+    assert AppManifest.model_validate({**TAVERN_MANIFEST}).variants[0].id == "default"
+
+
+def test_discovery_public_then_private_with_token(client, github):
+    cat = client.get("/api/catalog", headers=AUTH).json()
+    assert [a["manifest"]["id"] for a in cat["apps"]] == ["ai-platform"]  # tavern is private
+    assert not cat["token_set"]
+
+    bad = client.put("/api/settings/github", headers=AUTH, json={"token": "ghp_wrong_token_1"})
+    assert bad.status_code == 400
+    ok = client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    assert ok.json()["github"]["username"] == "alex"
+    assert "read:packages" in ok.json()["github"]["scopes"]
+
+    cat = client.get("/api/catalog", headers=AUTH).json()
+    ids = {a["manifest"]["id"]: a for a in cat["apps"]}
+    assert set(ids) == {"ai-platform", "tavern"} and ids["tavern"]["source"]["private"]
+    assert ids["tavern"]["missing_services"] == ["ai"]
+
+
+def test_catalog_falls_back_to_cache_when_github_is_down(client, github):
+    client.get("/api/catalog", headers=AUTH)
+    github.down = True
+    cat = client.get("/api/catalog?refresh=true", headers=AUTH).json()
+    assert cat["stale"] and [a["manifest"]["id"] for a in cat["apps"]] == ["ai-platform"]
+    assert "Couldn't refresh" in cat["problems"][0]
+
+
+def test_local_manifests(tmp_path, make_client):
+    (tmp_path / "apps.d").mkdir()
+    (tmp_path / "apps.d" / "x.json").write_text(
+        '{"id": "x", "name": "X", "image": "x/y", "port": 9000}'
+    )
+    (tmp_path / "apps.d" / "bad.json").write_text("{nope")
+    with make_client() as c:
+        cat = c.get("/api/catalog", headers=AUTH).json()
+    local = [a for a in cat["apps"] if a["source"]["kind"] == "local"]
+    assert [a["manifest"]["id"] for a in local] == ["x"]
+
+
+def test_install_ai_platform_then_tavern_is_wired(client, docker, github):
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+
+    # Tavern needs the AI service first.
+    r = client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    assert r.status_code == 400 and "AI service" in r.json()["detail"]
+
+    r = client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim",
+                                                      "settings": {"AMY_HF_TOKEN": "hf_abc"}})  # fmt: skip
+    assert r.status_code == 202
+    job = wait_job(client, "ai-platform")
+    assert job["error"] is None and job["phase"] == "Installed"
+
+    c = docker.containers["amy-ai-platform"]
+    cfg = c["config"]
+    env = dict(e.split("=", 1) for e in cfg["Env"])
+    assert c["state"] == "running" and cfg["Image"] == "ghcr.io/amy-workspaice/ai-platform:slim"
+    assert env["AMY_API_KEY"].startswith("amy-") and env["AMY_HF_TOKEN"] == "hf_abc"
+    assert cfg["HostConfig"]["NetworkMode"] == "amy-suite" and "amy-suite" in docker.networks
+    assert cfg["HostConfig"]["Mounts"][0] == {
+        "Type": "volume",
+        "Source": "amy-ai-platform-data",
+        "Target": "/data",
+    }
+    assert cfg["NetworkingConfig"]["EndpointsConfig"]["amy-suite"]["Aliases"] == ["ai-platform"]
+    # Private GHCR images are pulled with the GitHub token.
+    assert docker.pulls[0][2] == {
+        "username": "alex",
+        "password": FakeGitHub.TOKEN,
+        "serveraddress": "ghcr.io",
+    }
+
+    r = client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    assert r.status_code == 202 and wait_job(client, "tavern")["error"] is None
+    tenv = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    assert (
+        tenv["AMY_AI_URL"] == "http://ai-platform:8484" and tenv["AMY_AI_KEY"] == env["AMY_API_KEY"]
+    )
+
+    apps = client.get("/api/apps", headers=AUTH).json()
+    ai = next(a for a in apps["apps"] if a["id"] == "ai-platform")
+    assert ai["state"] == "running" and ai["settings"]["AMY_API_KEY"] == "••••••"
+    assert ai["settings"]["AMY_HF_TOKEN"] == "••••••"
+    assert apps["services"]["ai"] == {"url": "http://ai-platform:8484", "source": "ai-platform"}
+
+
+def test_ports_avoid_conflicts(make_client, docker):
+    docker.foreign = [
+        {"Names": ["/old-amy"], "Labels": {}, "State": "running", "Ports": [{"PublicPort": 8484}]}
+    ]
+    with make_client() as client:
+        cat = client.get("/api/catalog", headers=AUTH).json()
+        assert cat["apps"][0]["suggested_port"] == 8485
+        r = client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "host_port": 8484})
+        assert r.status_code == 400 and "already used" in r.json()["detail"]
+        client.post("/api/apps", headers=AUTH, json={"id": "ai-platform"})
+        wait_job(client, "ai-platform")
+    binding = docker.containers["amy-ai-platform"]["config"]["HostConfig"]["PortBindings"]
+    assert binding == {"8484/tcp": [{"HostPort": "8485"}]}
+
+
+def test_gpu_runtime_and_fallback(make_client, docker):
+    docker.runtimes = {"runc": {}, "nvidia": {}}
+    with make_client() as client:
+        client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "full"})
+        assert wait_job(client, "ai-platform")["warning"] is None
+    assert docker.containers["amy-ai-platform"]["config"]["HostConfig"]["Runtime"] == "nvidia"
+
+
+def test_gpu_missing_installs_without_gpu(make_client, docker):
+    with make_client() as client:
+        client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "full"})
+        job = wait_job(client, "ai-platform")
+    assert job["error"] is None and "without GPU" in job["warning"]
+    host = docker.containers["amy-ai-platform"]["config"]["HostConfig"]
+    assert "DeviceRequests" not in host and "Runtime" not in host
+
+
+def test_apps_dir_uses_bind_mounts(make_client, docker):
+    with make_client(apps_dir="/mnt/user/appdata/amy/", puid=99, pgid=100) as client:
+        client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+        wait_job(client, "ai-platform")
+        cfg = docker.containers["amy-ai-platform"]["config"]
+        assert cfg["HostConfig"]["Binds"] == ["/mnt/user/appdata/amy/ai-platform:/data"]
+        assert "PUID=99" in cfg["Env"] and "PGID=100" in cfg["Env"]
+        notes = client.delete("/api/apps/ai-platform?delete_data=true", headers=AUTH).json()[
+            "notes"
+        ]
+        assert "was kept" in notes[0] and not docker.volumes_removed
+
+
+def test_failed_pull_reports_and_cleans_up(client, docker):
+    docker.pull_error = "denied: requested access to the resource is denied"
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    job = wait_job(client, "ai-platform")
+    assert "read:packages" in job["error"]
+    assert "amy-ai-platform" not in docker.containers
+    assert client.get("/api/apps", headers=AUTH).json()["apps"] == []
+
+
+def test_lifecycle_update_logs_uninstall(client, docker):
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    key = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])[
+        "AMY_API_KEY"
+    ]
+
+    assert client.post("/api/apps/ai-platform/stop", headers=AUTH).json() == {"ok": True}
+    assert docker.containers["amy-ai-platform"]["state"] == "exited"
+    client.post("/api/apps/ai-platform/start", headers=AUTH)
+    assert docker.containers["amy-ai-platform"]["state"] == "running"
+    assert client.get("/api/apps/ai-platform/logs", headers=AUTH).json()["logs"] == "hello"
+
+    client.post("/api/apps/ai-platform/update", headers=AUTH)
+    job = wait_job(client, "ai-platform")
+    assert job["action"] == "update" and job["error"] is None and len(docker.pulls) == 2
+    env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
+    assert env["AMY_API_KEY"] == key  # keys survive updates
+
+    assert client.post("/api/apps/ai-platform/explode", headers=AUTH).status_code == 404
+    client.delete("/api/apps/ai-platform?delete_data=true", headers=AUTH)
+    assert "amy-ai-platform" not in docker.containers and docker.volumes_removed == [
+        "amy-ai-platform-data"
+    ]
+    assert client.post("/api/apps/ai-platform/start", headers=AUTH).status_code == 400
+
+
+def test_external_ai_platform_and_rewire_on_update(client, docker, github):
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    github.ai_platforms["http://192.168.1.10:8484"] = "amy-existing"
+    bad = client.put(
+        "/api/settings/ai", headers=AUTH, json={"url": "http://192.168.1.10:8484", "key": "wrong"}
+    )
+    assert bad.status_code == 400 and "rejected" in bad.json()["detail"]
+    ok = client.put(
+        "/api/settings/ai",
+        headers=AUTH,
+        json={"url": "http://192.168.1.10:8484/", "key": "amy-existing"},
+    )
+    assert ok.json()["external_ai"] == {"url": "http://192.168.1.10:8484"}
+    assert "amy-existing" not in ok.text  # keys are never returned
+
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    wait_job(client, "tavern")
+    env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    assert env["AMY_AI_URL"] == "http://192.168.1.10:8484" and env["AMY_AI_KEY"] == "amy-existing"
+
+    # Installing the AI Platform through the hub, then updating Tavern, rewires it.
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/apps/tavern/update", headers=AUTH)
+    wait_job(client, "tavern")
+    env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    assert env["AMY_AI_URL"] == "http://ai-platform:8484"
+
+    notes = client.delete("/api/apps/ai-platform", headers=AUTH).json()["notes"]
+    assert "Tavern" in notes[0]
+
+
+def test_unavailable_app_cant_install(client, github):
+    github.manifests["Amy-WorkspAIce/ai-platform"] = {**AI_MANIFEST, "available": False}
+    r = client.post("/api/apps", headers=AUTH, json={"id": "ai-platform"})
+    assert r.status_code == 400 and "isn't available" in r.json()["detail"]
+    assert client.post("/api/apps", headers=AUTH, json={"id": "nope"}).status_code == 404
+
+
+def test_demux():
+    frame = b"\x01\x00\x00\x00\x00\x00\x00\x03abc" + b"\x02\x00\x00\x00\x00\x00\x00\x02de"
+    assert demux(frame) == "abcde"
+    assert demux(b"plain tty output") == "plain tty output"

@@ -1,0 +1,77 @@
+<img src="https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/banners/amy-workspaice-banner-github.svg" alt="Amy-WorkspAIce: the digital workspace of the future" width="100%">
+
+# Amy-WorkspAIce Hub
+
+The one container you install. The hub finds the Amy-WorkspAIce apps, installs the ones you
+pick as their own containers, connects them to each other, and keeps them updated.
+
+- **App catalog from GitHub.** Apps are repos in the `Amy-WorkspAIce` org tagged
+  `amy-workspaice-app` with an [`amy-app.json` manifest](docs/app-manifest.md). Public apps
+  (the AI Platform) need no setup; add a GitHub token in Settings and the private apps your
+  account can access (e.g. Tavern) appear too.
+- **One-click installs** with versions (AI Platform with GPU or slim), settings, a free port,
+  persistent data, and the NVIDIA GPU passed through when the app needs it.
+- **Automatic wiring.** Installing the AI Platform generates its API key; apps that need AI get
+  its address and key passed in. Already running an AI Platform? Connect it in Settings.
+- **Manage everything:** open, start/stop, restart, update (data and settings are kept), logs,
+  uninstall (keep or delete data).
+
+> **Status: early development (v0.1).** Apps today: AI Platform. Tavern is listed as coming
+> soon.
+
+## Install
+
+### Unraid
+
+Add the template from `deploy/unraid/amy-hub.xml` (Docker → Add Container → Template URL:
+`https://raw.githubusercontent.com/Amy-WorkspAIce/hub/main/deploy/unraid/amy-hub.xml`).
+Set **Apps data folder** (default `/mnt/user/appdata/amy`). Then open the WebUI and enter the
+API key from the container log.
+
+### Docker
+
+```bash
+docker run -d --name amy-hub -p 8480:8480 \
+  -v amy-hub-data:/data \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  ghcr.io/amy-workspaice/hub:latest
+docker logs amy-hub   # shows the API key on first start
+```
+
+Or use `deploy/docker/docker-compose.yml`.
+
+> While this repo is private, its image is too: run `docker login ghcr.io` (username: your
+> GitHub user, password: a classic token with `read:packages`) on the host first.
+
+## Security
+
+The hub talks to Docker through its socket, which is root-level access to the host's Docker
+(the same as Portainer or Umbrel). Its API needs the hub API key, secrets live in
+`/data/secrets` with owner-only permissions, and secret values (API keys, tokens) are never
+sent back to the browser.
+
+## Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `AMY_API_KEY` | generated | Hub API key. |
+| `AMY_APPS_DIR` | (volumes) | Host folder for app data; each app gets `<dir>/<id>`. Empty: Docker volumes `amy-<id>-data`. |
+| `AMY_GITHUB_TOKEN` | | Classic token (`repo`, `read:packages`) for private apps. Can be set in Settings instead. |
+| `AMY_GITHUB_ORG` / `AMY_APP_TOPIC` | `Amy-WorkspAIce` / `amy-workspaice-app` | Where apps are discovered. |
+| `AMY_DOCKER_HOST` | `unix:///var/run/docker.sock` | Or `tcp://host:2375`. |
+| `AMY_NETWORK` | `amy-suite` | Docker network the apps share. |
+| `PUID` / `PGID` | | Passed to apps that drop root (Unraid: 99/100). |
+
+## Development
+
+```bash
+cd backend && pip install -e ".[dev]" && ruff check . && pytest
+cd frontend && npm install && npm run dev   # proxies /api to the backend on :8480
+```
+
+The tests run the full install/wire/update/uninstall flow against in-memory fakes of the
+Docker API and GitHub (`backend/tests/fakes.py`).
+
+## License
+
+[AGPL-3.0](LICENSE).

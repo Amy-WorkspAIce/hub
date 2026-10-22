@@ -1,0 +1,99 @@
+"""The app manifest: ``amy-app.json`` at the root of each app's repo.
+
+It tells the hub how to run the app (image, port, data directory, GPU), which settings to
+ask for at install, and how to connect it to other apps: an app *provides* a service (the
+AI Platform provides ``ai``) or *requires* one, and the hub passes the provider's URL and
+key into the requiring app's environment.
+
+Example (the AI Platform)::
+
+    {
+      "schema": 1,
+      "id": "ai-platform",
+      "name": "AI Platform",
+      "description": "Local models on your GPU with an OpenAI-compatible API.",
+      "image": "ghcr.io/amy-workspaice/ai-platform",
+      "variants": [
+        {"id": "full", "name": "With Ollama (NVIDIA GPU)", "tag": "latest", "gpu": true},
+        {"id": "slim", "name": "Slim (external Ollama)", "tag": "slim"}
+      ],
+      "port": 8484,
+      "data": "/data",
+      "provides": {"ai": {"key_env": "AMY_API_KEY"}}
+    }
+"""
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+SLUG = r"^[a-z0-9][a-z0-9-]{0,39}$"
+ENV_NAME = r"^[A-Z_][A-Z0-9_]{0,63}$"
+
+
+class Variant(BaseModel):
+    id: str = Field(pattern=SLUG)
+    name: str
+    tag: str = Field(default="latest", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+    description: str = ""
+    gpu: bool = False
+
+
+class Setting(BaseModel):
+    """An environment variable the user can fill in when installing."""
+
+    name: str = Field(pattern=ENV_NAME)
+    label: str
+    description: str = ""
+    default: str = ""
+    secret: bool = False
+    required: bool = False
+
+
+class Provides(BaseModel):
+    # The environment variable the app reads its own API key from. The hub generates the
+    # key at install and hands it to apps that require this service.
+    key_env: str = Field(pattern=ENV_NAME)
+
+
+class Requires(BaseModel):
+    url_env: str = Field(pattern=ENV_NAME)
+    key_env: str = Field(pattern=ENV_NAME)
+    optional: bool = False
+
+
+class AppManifest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    schema_version: int = Field(default=1, alias="schema")
+    id: str = Field(pattern=SLUG)
+    name: str
+    description: str = ""
+    icon: str | None = None
+    image: str = Field(pattern=r"^[a-z0-9][a-z0-9./_-]*$")
+    variants: list[Variant] = Field(default_factory=lambda: [Variant(id="default", name="Default")])
+    port: int = Field(ge=1, le=65535)
+    health: str = "/health"
+    data: str | None = "/data"
+    settings: list[Setting] = []
+    provides: dict[str, Provides] = {}
+    requires: dict[str, Requires] = {}
+    # False while an app is listed but has no published image yet.
+    available: bool = True
+
+    @model_validator(mode="after")
+    def _check(self) -> "AppManifest":
+        if self.schema_version != 1:
+            raise ValueError(f"unsupported manifest schema {self.schema_version}")
+        if not self.variants:
+            raise ValueError("at least one variant is required")
+        ids = [v.id for v in self.variants]
+        if len(ids) != len(set(ids)):
+            raise ValueError("variant ids must be unique")
+        return self
+
+    def variant(self, variant_id: str | None) -> Variant:
+        if variant_id is None:
+            return self.variants[0]
+        for v in self.variants:
+            if v.id == variant_id:
+                return v
+        raise KeyError(variant_id)

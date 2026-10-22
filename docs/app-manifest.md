@@ -1,0 +1,50 @@
+# Making an app installable from the hub
+
+An app shows up in the hub when its GitHub repo:
+
+1. is in the `Amy-WorkspAIce` org (`AMY_GITHUB_ORG`),
+2. has the topic **`amy-workspaice-app`** (`AMY_APP_TOPIC`), and
+3. has an **`amy-app.json`** manifest at the root of its default branch.
+
+Public repos are visible to every hub. Private repos appear only in hubs whose GitHub token
+can read them, and their images (on GHCR) are pulled with that token, so the token must be a
+**classic** token with `repo` and `read:packages` (fine-grained tokens can't pull from GHCR).
+
+For development, drop manifests into `<hub data>/apps.d/*.json`; they show up as local apps.
+
+## amy-app.json
+
+```json
+{
+  "schema": 1,
+  "id": "tavern",
+  "name": "Tavern",
+  "description": "AI-directed roleplay with a cast of character agents.",
+  "image": "ghcr.io/amy-workspaice/tavern",
+  "variants": [{ "id": "default", "name": "Default", "tag": "latest" }],
+  "port": 8490,
+  "health": "/health",
+  "data": "/data",
+  "settings": [
+    { "name": "TAVERN_THEME", "label": "Default theme", "default": "fantasy" }
+  ],
+  "requires": { "ai": { "url_env": "AMY_AI_URL", "key_env": "AMY_AI_KEY" } },
+  "available": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `schema` | Always `1` for now. |
+| `id` | Lowercase slug. Container name `amy-<id>`; hostname `<id>` on the suite network. |
+| `image` | Image without tag; each variant supplies the tag. |
+| `variants` | Install options (e.g. AI Platform `full` with GPU vs `slim`). `gpu: true` gives the container the NVIDIA GPU (nvidia runtime or device request; falls back to CPU with a warning). |
+| `port` | The port the app listens on inside the container. The hub publishes it on a free host port (the same number when available). |
+| `data` | Container path to persist (a Docker volume `amy-<id>-data`, or `<AMY_APPS_DIR>/<id>` on the host). `null` for stateless apps. |
+| `settings` | Environment variables to ask for at install. `secret: true` hides the value in the UI. |
+| `provides` | Services this app offers other apps. `{"ai": {"key_env": "AMY_API_KEY"}}`: the hub generates a key into `AMY_API_KEY`. |
+| `requires` | Services this app needs. The hub sets `url_env` to the provider's URL (`http://ai-platform:8484` when installed through the hub, or an external AI Platform from Settings) and `key_env` to its key. Required services must exist before install; **Update** reconnects them. |
+| `available` | `false` lists the app as "Coming soon" (no image published yet). |
+
+Apps should serve `GET /health` and read everything from environment variables. Data written
+outside `data` is lost on update, because the hub recreates the container from the new image.

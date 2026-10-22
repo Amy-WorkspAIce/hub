@@ -1,0 +1,87 @@
+"""Application entrypoint: ``uvicorn app.main:create_app --factory``."""
+
+import logging
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app import __version__, routes
+from app.apps import AppManager
+from app.catalog import Discovery
+from app.config import Settings, get_settings
+from app.docker import Docker
+from app.security import load_or_create_api_key
+from app.store import Store
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+def create_app(
+    settings: Settings | None = None,
+    docker: Docker | None = None,
+    http: httpx.AsyncClient | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        await app.state.docker.close()
+        await app.state.http.aclose()
+
+    app = FastAPI(title="Amy-WorkspAIce Hub", version=__version__, lifespan=lifespan)
+    app.state.settings = settings
+    app.state.api_key = load_or_create_api_key(settings)
+    app.state.http = http or httpx.AsyncClient(timeout=30)
+    app.state.docker = docker or Docker(settings.docker_host)
+    app.state.store = Store(settings.data_dir)
+    app.state.apps = AppManager(settings, app.state.docker, app.state.store)
+    app.state.discovery = Discovery(
+        app.state.http,
+        settings.github_org,
+        settings.app_topic,
+        settings.data_dir,
+        token=lambda: settings.github_token or app.state.store.settings().get("github_token"),
+        ttl_seconds=settings.catalog_ttl_minutes * 60,
+    )
+
+    app.add_middleware(GZipMiddleware, minimum_size=2048)
+    app.include_router(routes.public)
+    app.include_router(routes.router)
+    _mount_frontend(app, settings)
+    return app
+
+
+def _mount_frontend(app: FastAPI, settings: Settings) -> None:
+    """Serve the built React app, falling back to index.html for client-side routes."""
+    static = settings.static_dir
+    index = static / "index.html"
+    if not index.exists():
+        return
+
+    if (static / "assets").is_dir():
+        app.mount("/assets", ImmutableStaticFiles(directory=static / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def spa(path: str) -> FileResponse:
+        candidate = (static / path).resolve()
+        if path and candidate.is_file() and candidate.is_relative_to(static.resolve()):
+            return FileResponse(candidate, headers=NO_CACHE)
+        return FileResponse(index, headers=NO_CACHE)
+
+
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+class ImmutableStaticFiles(StaticFiles):
+    """Vite bundles have content hashes in their names, so they can be cached forever."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response

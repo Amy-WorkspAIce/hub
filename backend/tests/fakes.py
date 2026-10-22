@@ -1,0 +1,177 @@
+"""In-memory stand-ins for the Docker Engine API and GitHub, served through httpx.MockTransport."""
+
+import base64
+import json
+
+import httpx
+
+AI_MANIFEST = {
+    "schema": 1,
+    "id": "ai-platform",
+    "name": "AI Platform",
+    "description": "Local models.",
+    "image": "ghcr.io/amy-workspaice/ai-platform",
+    "variants": [
+        {"id": "full", "name": "Full", "tag": "latest", "gpu": True},
+        {"id": "slim", "name": "Slim", "tag": "slim"},
+    ],
+    "port": 8484,
+    "data": "/data",
+    "settings": [{"name": "AMY_HF_TOKEN", "label": "Hugging Face token", "secret": True}],
+    "provides": {"ai": {"key_env": "AMY_API_KEY"}},
+}
+
+TAVERN_MANIFEST = {
+    "schema": 1,
+    "id": "tavern",
+    "name": "Tavern",
+    "image": "ghcr.io/amy-workspaice/tavern",
+    "port": 8490,
+    "requires": {"ai": {"url_env": "AMY_AI_URL", "key_env": "AMY_AI_KEY"}},
+}
+
+
+class FakeDocker:
+    def __init__(self, runtimes: dict | None = None, used_ports: list[int] | None = None):
+        self.containers: dict[str, dict] = {}
+        self.networks: set[str] = set()
+        self.volumes_removed: list[str] = []
+        self.pulls: list[tuple[str, str, dict | None]] = []
+        self.runtimes = runtimes or {"runc": {}}
+        self.pull_error: str | None = None
+        # Containers the hub didn't create, holding host ports.
+        self.foreign = [
+            {"Names": ["/other"], "Labels": {}, "State": "running", "Ports": [{"PublicPort": p}]}
+            for p in used_ports or []
+        ]
+
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self.handle)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path, method = request.url.path, request.method
+        if path == "/info":
+            return httpx.Response(200, json={"Runtimes": self.runtimes})
+        if path == "/version":
+            return httpx.Response(200, json={"Version": "27.0.0"})
+        if path == "/images/create":
+            auth = request.headers.get("X-Registry-Auth")
+            decoded = json.loads(base64.urlsafe_b64decode(auth)) if auth else None
+            self.pulls.append((request.url.params["fromImage"], request.url.params["tag"], decoded))
+            if self.pull_error:
+                return httpx.Response(200, text=json.dumps({"error": self.pull_error}) + "\n")
+            lines = [
+                {"status": "Downloading", "id": "a", "progressDetail": {"current": 5, "total": 10}},
+                {"status": "Pull complete", "id": "a", "progressDetail": {}},
+            ]
+            return httpx.Response(200, text="\n".join(json.dumps(x) for x in lines) + "\n")
+        if path == "/networks":
+            return httpx.Response(200, json=[{"Name": n} for n in self.networks])
+        if path == "/networks/create":
+            self.networks.add(json.loads(request.content)["Name"])
+            return httpx.Response(201, json={"Id": "net"})
+        if path == "/containers/json":
+            label = None
+            if "filters" in request.url.params:
+                label = json.loads(request.url.params["filters"])["label"][0]
+            out = []
+            for name, c in self.containers.items():
+                cfg = c["config"]
+                binding = cfg["HostConfig"]["PortBindings"]
+                ports = [{"PublicPort": int(b[0]["HostPort"])} for b in binding.values()]
+                out.append({"Names": [f"/{name}"], "Labels": cfg["Labels"], "State": c["state"],
+                            "Status": c["state"].title(), "Ports": ports})  # fmt: skip
+            if label:
+                return httpx.Response(200, json=[c for c in out if label in c["Labels"]])
+            return httpx.Response(200, json=out + self.foreign)
+        if path == "/containers/create":
+            name = request.url.params["name"]
+            if name in self.containers:
+                return httpx.Response(409, json={"message": "Conflict"})
+            config = json.loads(request.content)
+            if config["HostConfig"].get("DeviceRequests") and "nvidia" not in self.runtimes:
+                return httpx.Response(
+                    500,
+                    json={
+                        "message": 'could not select device driver "" with capabilities: [[gpu]]'
+                    },
+                )
+            self.containers[name] = {"config": config, "state": "created"}
+            return httpx.Response(201, json={"Id": name})
+        parts = path.strip("/").split("/")
+        if parts[0] == "containers" and len(parts) >= 2:
+            name = parts[1]
+            c = self.containers.get(name)
+            if method == "DELETE":
+                if c is None:
+                    return httpx.Response(404, json={"message": "No such container"})
+                del self.containers[name]
+                return httpx.Response(204)
+            if c is None:
+                return httpx.Response(404, json={"message": "No such container"})
+            action = parts[2]
+            if action in ("start", "restart"):
+                c["state"] = "running"
+            elif action == "stop":
+                c["state"] = "exited"
+            elif action == "logs":
+                frame = b"\x01\x00\x00\x00" + (5).to_bytes(4, "big") + b"hello"
+                return httpx.Response(200, content=frame)
+            elif action == "json":
+                return httpx.Response(200, json={"Name": name, "State": {"Status": c["state"]}})
+            return httpx.Response(204)
+        if parts[0] == "volumes" and method == "DELETE":
+            self.volumes_removed.append(parts[1])
+            return httpx.Response(204)
+        return httpx.Response(404, json={"message": f"unhandled {method} {path}"})
+
+
+class FakeGitHub:
+    """Public repos are always listed; private ones only with the right token."""
+
+    TOKEN = "ghp_valid_token_123"
+
+    def __init__(self):
+        self.repos = [
+            {"full_name": "Amy-WorkspAIce/ai-platform", "private": False, "topics": ["amy-workspaice-app"],
+             "default_branch": "main", "html_url": "https://github.com/Amy-WorkspAIce/ai-platform"},
+            {"full_name": "Amy-WorkspAIce/tavern", "private": True, "topics": ["amy-workspaice-app"],
+             "default_branch": "main", "html_url": "https://github.com/Amy-WorkspAIce/tavern"},
+            {"full_name": "Amy-WorkspAIce/brand", "private": False, "topics": [], "default_branch": "main"},
+        ]  # fmt: skip
+        self.manifests = {
+            "Amy-WorkspAIce/ai-platform": AI_MANIFEST,
+            "Amy-WorkspAIce/tavern": TAVERN_MANIFEST,
+        }
+        self.down = False
+        self.ai_platforms: dict[str, str] = {}  # external AI Platform url -> key
+
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self.handle)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        host, path = request.url.host, request.url.path
+        if host != "api.github.com":
+            base = f"{request.url.scheme}://{request.url.netloc.decode()}"
+            if path == "/v1/models" and base in self.ai_platforms:
+                ok = request.headers.get("Authorization") == f"Bearer {self.ai_platforms[base]}"
+                return httpx.Response(200 if ok else 401, json={"data": []})
+            raise httpx.ConnectError("unreachable")
+        if self.down:
+            raise httpx.ConnectError("github down")
+        authed = request.headers.get("Authorization") == f"Bearer {self.TOKEN}"
+        if request.headers.get("Authorization") and not authed:
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if path == "/user":
+            return httpx.Response(
+                200, json={"login": "alex"}, headers={"x-oauth-scopes": "repo, read:packages"}
+            )
+        if path == "/orgs/Amy-WorkspAIce/repos":
+            return httpx.Response(200, json=[r for r in self.repos if authed or not r["private"]])
+        if path.endswith("/contents/amy-app.json"):
+            full = path.removeprefix("/repos/").removesuffix("/contents/amy-app.json")
+            repo = next((r for r in self.repos if r["full_name"] == full), None)
+            if repo is None or (repo["private"] and not authed) or full not in self.manifests:
+                return httpx.Response(404, json={"message": "Not Found"})
+            return httpx.Response(200, json=self.manifests[full])
+        return httpx.Response(404, json={"message": "Not Found"})

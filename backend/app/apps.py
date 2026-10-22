@@ -1,0 +1,353 @@
+"""Installing and running apps as containers, and wiring them together.
+
+Each app runs as ``<prefix><id>`` (e.g. ``amy-ai-platform``) on the shared suite network,
+where other apps reach it by its id as hostname (``http://ai-platform:8484``). Installing
+an app that *provides* a service generates its API key; installing one that *requires* it
+gets the provider's URL and key in its environment. Nothing to copy between apps.
+"""
+
+import asyncio
+import logging
+import secrets
+import time
+from dataclasses import dataclass, field
+
+from app.config import Settings
+from app.docker import Docker, DockerError
+from app.manifest import AppManifest
+from app.store import InstalledApp, Store
+
+log = logging.getLogger(__name__)
+
+LABEL = "amy.hub.app"
+
+
+class AppError(Exception):
+    """A problem the user can fix (shown as a 400)."""
+
+
+@dataclass
+class Job:
+    app_id: str
+    action: str
+    phase: str = "Starting"
+    completed: int = 0
+    total: int = 0
+    done: bool = False
+    error: str | None = None
+    warning: str | None = None
+    started_at: float = field(default_factory=time.time)
+
+
+@dataclass
+class ServiceEndpoint:
+    url: str
+    key: str
+    source: str  # app id, or "external"
+
+
+class AppManager:
+    def __init__(self, settings: Settings, docker: Docker, store: Store):
+        self.settings = settings
+        self.docker = docker
+        self.store = store
+        self.jobs: dict[str, Job] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    def container(self, app_id: str) -> str:
+        return f"{self.settings.container_prefix}{app_id}"
+
+    # ------------------------------------------------------------- services
+
+    def service(
+        self, name: str, apps: dict[str, InstalledApp] | None = None
+    ) -> ServiceEndpoint | None:
+        """Where a service (e.g. "ai") is: an installed app that provides it, else an
+        external one configured in Settings."""
+        for app in (apps if apps is not None else self.store.apps()).values():
+            provided = app.manifest.provides.get(name)
+            if provided and app.env.get(provided.key_env):
+                return ServiceEndpoint(
+                    url=f"http://{app.id}:{app.manifest.port}",
+                    key=app.env[provided.key_env],
+                    source=app.id,
+                )
+        external = self.store.settings().get("services", {}).get(name)
+        if external and external.get("url") and external.get("key"):
+            return ServiceEndpoint(url=external["url"], key=external["key"], source="external")
+        return None
+
+    # ------------------------------------------------------------- ports, gpu
+
+    async def used_ports(self) -> set[int]:
+        ports = set()
+        for c in await self.docker.containers():
+            for p in c.get("Ports") or []:
+                if p.get("PublicPort"):
+                    ports.add(int(p["PublicPort"]))
+        return ports
+
+    async def suggest_port(self, manifest: AppManifest, used: set[int] | None = None) -> int:
+        used = used if used is not None else await self.used_ports()
+        port = manifest.port
+        while port in used:
+            port += 1
+        return port
+
+    async def gpu_mode(self) -> str | None:
+        """How to give containers the GPU: the nvidia runtime (Unraid's Nvidia plugin) or
+        a device request (nvidia-container-toolkit, Docker Desktop). None if unknown."""
+        try:
+            info = await self.docker.info()
+        except DockerError:
+            return None
+        if "nvidia" in (info.get("Runtimes") or {}):
+            return "runtime"
+        return "device-request"
+
+    # ------------------------------------------------------------- install
+
+    async def install(
+        self,
+        manifest: AppManifest,
+        variant_id: str | None,
+        values: dict[str, str],
+        host_port: int | None,
+    ) -> Job:
+        if not manifest.available:
+            raise AppError(f"{manifest.name} isn't available to install yet")
+        if self.store.get_app(manifest.id):
+            raise AppError(f"{manifest.name} is already installed")
+        if manifest.id in self.jobs and not self.jobs[manifest.id].done:
+            raise AppError(f"{manifest.name} is already being installed")
+        try:
+            variant = manifest.variant(variant_id)
+        except KeyError:
+            raise AppError(f"Unknown variant '{variant_id}'") from None
+
+        env: dict[str, str] = {}
+        for s in manifest.settings:
+            value = (values.get(s.name) or s.default or "").strip()
+            if s.required and not value:
+                raise AppError(f"{s.label} is required")
+            if value:
+                env[s.name] = value
+        for provided in manifest.provides.values():
+            env[provided.key_env] = "amy-" + secrets.token_urlsafe(32)
+        for name, req in manifest.requires.items():
+            endpoint = self.service(name)
+            if endpoint is None:
+                if req.optional:
+                    continue
+                raise AppError(
+                    f"{manifest.name} needs the {name.upper()} service. Install the app that "
+                    "provides it first, or connect an existing one in Settings."
+                )
+            env[req.url_env], env[req.key_env] = endpoint.url, endpoint.key
+        if self.settings.puid is not None:
+            env["PUID"] = str(self.settings.puid)
+        if self.settings.pgid is not None:
+            env["PGID"] = str(self.settings.pgid)
+
+        used = await self.used_ports()
+        port = host_port or await self.suggest_port(manifest, used)
+        if port in used:
+            raise AppError(f"Port {port} is already used by another container")
+
+        app = InstalledApp(
+            id=manifest.id, manifest=manifest, variant=variant.id, host_port=port, env=env,
+            gpu=variant.gpu,
+        )  # fmt: skip
+        job = Job(manifest.id, "install")
+        self.jobs[manifest.id] = job
+        self._spawn(self._install(app, job))
+        return job
+
+    async def _install(self, app: InstalledApp, job: Job) -> None:
+        try:
+            await self._pull(app, job)
+            job.phase = "Creating container"
+            await self.docker.ensure_network(self.settings.network)
+            await self._create(app, job)
+            self.store.save_app(app)
+            job.phase = "Starting"
+            await self.docker.start(self.container(app.id))
+            job.phase = "Installed"
+        except (DockerError, AppError) as exc:
+            job.error = str(exc)
+            await self.docker.remove(self.container(app.id))
+        finally:
+            job.done = True
+
+    async def _pull(self, app: InstalledApp, job: Job) -> None:
+        variant = app.manifest.variant(app.variant)
+        job.phase = f"Downloading {app.manifest.image}:{variant.tag}"
+
+        def progress(status: str, completed: int, total: int) -> None:
+            job.completed, job.total = completed, total
+
+        await self.docker.pull(app.manifest.image, variant.tag, self._registry_auth(app), progress)
+
+    def _registry_auth(self, app: InstalledApp) -> dict | None:
+        """GHCR credentials from the GitHub token, so private apps' images can be pulled."""
+        if not app.manifest.image.startswith("ghcr.io/"):
+            return None
+        s = self.store.settings()
+        token = self.settings.github_token or s.get("github_token")
+        if not token:
+            return None
+        return {
+            "username": s.get("github_user") or "amy-hub",
+            "password": token,
+            "serveraddress": "ghcr.io",
+        }
+
+    async def _create(self, app: InstalledApp, job: Job) -> None:
+        name = self.container(app.id)
+        await self.docker.remove(name)  # leftovers from a failed attempt
+        mode = await self.gpu_mode() if app.gpu else None
+        try:
+            await self.docker.create(name, self.container_config(app, mode))
+        except DockerError as exc:
+            if (
+                not mode
+                or "device driver" not in str(exc).lower()
+                and "runtime" not in str(exc).lower()
+            ):
+                raise
+            # The host has no usable NVIDIA setup: run without the GPU rather than fail.
+            await self.docker.create(name, self.container_config(app, None))
+            job.warning = f"No usable GPU found ({exc}); installed without GPU access."
+
+    def container_config(self, app: InstalledApp, gpu_mode: str | None) -> dict:
+        m = app.manifest
+        variant = m.variant(app.variant)
+        port = f"{m.port}/tcp"
+        host: dict = {
+            "PortBindings": {port: [{"HostPort": str(app.host_port)}]},
+            "RestartPolicy": {"Name": "unless-stopped"},
+            "NetworkMode": self.settings.network,
+        }
+        if m.data:
+            if self.settings.apps_dir:
+                host["Binds"] = [f"{self.settings.apps_dir.rstrip('/')}/{app.id}:{m.data}"]
+            else:
+                host["Mounts"] = [
+                    {"Type": "volume", "Source": self.volume(app.id), "Target": m.data}
+                ]
+        if gpu_mode == "runtime":
+            host["Runtime"] = "nvidia"
+        elif gpu_mode == "device-request":
+            host["DeviceRequests"] = [{"Driver": "", "Count": -1, "Capabilities": [["gpu"]]}]
+        return {
+            "Image": f"{m.image}:{variant.tag}",
+            "Env": [f"{k}={v}" for k, v in sorted(app.env.items())],
+            "ExposedPorts": {port: {}},
+            "Labels": {LABEL: app.id, "amy.hub.variant": variant.id},
+            "HostConfig": host,
+            "NetworkingConfig": {"EndpointsConfig": {self.settings.network: {"Aliases": [app.id]}}},
+        }
+
+    def volume(self, app_id: str) -> str:
+        return f"{self.settings.container_prefix}{app_id}-data"
+
+    # ------------------------------------------------------------- lifecycle
+
+    def _get(self, app_id: str) -> InstalledApp:
+        app = self.store.get_app(app_id)
+        if app is None:
+            raise AppError("That app isn't installed")
+        return app
+
+    async def start(self, app_id: str) -> None:
+        self._get(app_id)
+        await self.docker.start(self.container(app_id))
+
+    async def stop(self, app_id: str) -> None:
+        self._get(app_id)
+        await self.docker.stop(self.container(app_id))
+
+    async def restart(self, app_id: str) -> None:
+        self._get(app_id)
+        await self.docker.restart(self.container(app_id))
+
+    async def update(self, app_id: str, manifest: AppManifest | None = None) -> Job:
+        """Pull the latest image and recreate the container with the same settings and data.
+        A newer manifest (from the catalog) is adopted, keeping existing keys and values."""
+        app = self._get(app_id)
+        if manifest is not None:
+            if app.variant not in {v.id for v in manifest.variants}:
+                manifest = None  # the variant was dropped; keep running what we have
+            else:
+                app.manifest = manifest
+        # Reconnect required services, in case the provider was installed or replaced since.
+        others = {k: v for k, v in self.store.apps().items() if k != app_id}
+        for name, req in app.manifest.requires.items():
+            endpoint = self.service(name, others)
+            if endpoint is not None:
+                app.env[req.url_env], app.env[req.key_env] = endpoint.url, endpoint.key
+        job = Job(app_id, "update")
+        self.jobs[app_id] = job
+
+        async def run() -> None:
+            try:
+                await self._pull(app, job)
+                job.phase = "Recreating container"
+                await self.docker.ensure_network(self.settings.network)
+                await self.docker.remove(self.container(app_id))
+                await self._create(app, job)
+                self.store.save_app(app)
+                await self.docker.start(self.container(app_id))
+                job.phase = "Updated"
+            except (DockerError, AppError) as exc:
+                job.error = str(exc)
+            finally:
+                job.done = True
+
+        self._spawn(run())
+        return job
+
+    async def uninstall(self, app_id: str, delete_data: bool = False) -> list[str]:
+        """Remove the container (and optionally its data). Returns notes for the user."""
+        app = self._get(app_id)
+        notes = []
+        dependents = [
+            a.manifest.name
+            for a in self.store.apps().values()
+            if a.id != app_id and any(r in app.manifest.provides for r in a.manifest.requires)
+        ]
+        if dependents:
+            notes.append(
+                f"{', '.join(dependents)} used {app.manifest.name} and won't work until you "
+                "install it again or connect another one in Settings."
+            )
+        await self.docker.remove(self.container(app_id))
+        if delete_data and app.manifest.data:
+            if self.settings.apps_dir:
+                notes.append(
+                    f"Data in {self.settings.apps_dir.rstrip('/')}/{app_id} was kept; delete it "
+                    "on the host if you no longer need it."
+                )
+            else:
+                await self.docker.remove_volume(self.volume(app_id))
+        self.store.remove_app(app_id)
+        self.jobs.pop(app_id, None)
+        return notes
+
+    async def status(self) -> dict[str, dict]:
+        """Live container state per installed app id."""
+        states = {}
+        for c in await self.docker.containers(label=LABEL):
+            app_id = (c.get("Labels") or {}).get(LABEL)
+            if app_id:
+                states[app_id] = {"state": c.get("State"), "status": c.get("Status")}
+        return states
+
+    async def logs(self, app_id: str, tail: int = 200) -> str:
+        self._get(app_id)
+        return await self.docker.logs(self.container(app_id), tail)
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)

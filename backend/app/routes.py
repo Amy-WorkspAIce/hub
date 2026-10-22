@@ -1,0 +1,322 @@
+"""The hub's HTTP API. Everything under /api needs the hub's API key."""
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from app import __version__
+from app.apps import AppError, AppManager, Job
+from app.catalog import Catalog, Discovery, GitHubError, token_info
+from app.docker import DockerError
+from app.security import require_api_key
+from app.store import InstalledApp, Store
+
+public = APIRouter()
+router = APIRouter(prefix="/api", dependencies=[Depends(require_api_key)])
+
+
+@public.get("/health")
+async def health() -> dict:
+    return {"status": "ok", "version": __version__}
+
+
+def _manager(request: Request) -> AppManager:
+    return request.app.state.apps
+
+
+def _store(request: Request) -> Store:
+    return request.app.state.store
+
+
+def _discovery(request: Request) -> Discovery:
+    return request.app.state.discovery
+
+
+def _job(job: Job | None) -> dict | None:
+    if job is None:
+        return None
+    return {
+        "action": job.action,
+        "phase": job.phase,
+        "completed": job.completed,
+        "total": job.total,
+        "done": job.done,
+        "error": job.error,
+        "warning": job.warning,
+    }
+
+
+# ------------------------------------------------------------------ system
+
+
+@router.get("/system")
+async def system(request: Request) -> dict:
+    docker = request.app.state.docker
+    try:
+        version = await docker.version()
+        docker_status = {"ok": True, "version": version.get("Version")}
+    except DockerError as exc:
+        docker_status = {"ok": False, "error": str(exc)}
+    settings = request.app.state.settings
+    return {
+        "version": __version__,
+        "docker": docker_status,
+        "gpu_mode": await _manager(request).gpu_mode() if docker_status["ok"] else None,
+        "github": {"org": settings.github_org, "topic": settings.app_topic},
+        "apps_dir": settings.apps_dir or None,
+    }
+
+
+# ------------------------------------------------------------------ catalog
+
+
+@router.get("/catalog")
+async def catalog(request: Request, refresh: bool = False) -> dict:
+    cat: Catalog = await _discovery(request).get(refresh)
+    installed = _store(request).apps()
+    manager = _manager(request)
+    try:
+        used = await manager.used_ports()
+    except DockerError:
+        used = set()
+    apps = []
+    for entry in cat.apps:
+        m = entry.manifest
+        apps.append(
+            {
+                "manifest": m.model_dump(mode="json", by_alias=True),
+                "source": entry.source.model_dump(),
+                "installed": m.id in installed,
+                "suggested_port": await manager.suggest_port(m, used),
+                "missing_services": [
+                    name
+                    for name, req in m.requires.items()
+                    if not req.optional and manager.service(name, installed) is None
+                ],
+            }
+        )
+    s = _store(request).settings()
+    return {
+        "apps": apps,
+        "problems": cat.problems,
+        "stale": cat.stale,
+        "fetched_at": cat.fetched_at,
+        "token_set": bool(request.app.state.settings.github_token or s.get("github_token")),
+    }
+
+
+async def _find(request: Request, app_id: str):
+    cat = await _discovery(request).get()
+    for entry in cat.apps:
+        if entry.manifest.id == app_id:
+            return entry.manifest
+    return None
+
+
+# ------------------------------------------------------------------ apps
+
+
+def _public_app(app: InstalledApp, state: dict | None, job: Job | None) -> dict:
+    m = app.manifest
+    secret_names = {s.name for s in m.settings if s.secret}
+    secret_names |= {p.key_env for p in m.provides.values()}
+    secret_names |= {r.key_env for r in m.requires.values()}
+    return {
+        "id": app.id,
+        "name": m.name,
+        "description": m.description,
+        "variant": app.variant,
+        "variants": [v.model_dump() for v in m.variants],
+        "image": m.image,
+        "host_port": app.host_port,
+        "gpu": app.gpu,
+        "provides": list(m.provides),
+        "requires": list(m.requires),
+        "settings": {
+            k: ("••••••" if k in secret_names else v)
+            for k, v in app.env.items()
+            if k not in ("PUID", "PGID")
+        },
+        "state": (state or {}).get("state", "missing"),
+        "status": (state or {}).get("status", "Container not found"),
+        "job": _job(job),
+        "installed_at": app.installed_at,
+        "updated_at": app.updated_at,
+    }
+
+
+@router.get("/apps")
+async def list_apps(request: Request) -> dict:
+    manager = _manager(request)
+    try:
+        states = await manager.status()
+        docker_error = None
+    except DockerError as exc:
+        states, docker_error = {}, str(exc)
+    installed = _store(request).apps()
+    apps = [_public_app(a, states.get(a.id), manager.jobs.get(a.id)) for a in installed.values()]
+    # Installs in progress (not saved until the container exists).
+    pending = [
+        {"id": app_id, "job": _job(job)}
+        for app_id, job in manager.jobs.items()
+        if app_id not in installed and (not job.done or job.error)
+    ]
+    ai = manager.service("ai", installed)
+    return {
+        "apps": apps,
+        "pending": pending,
+        "docker_error": docker_error,
+        "services": {"ai": {"url": ai.url, "source": ai.source} if ai else None},
+    }
+
+
+class InstallRequest(BaseModel):
+    id: str
+    variant: str | None = None
+    settings: dict[str, str] = {}
+    host_port: int | None = Field(default=None, ge=1, le=65535)
+
+
+@router.post("/apps", status_code=202)
+async def install(request: Request, body: InstallRequest) -> dict:
+    manifest = await _find(request, body.id)
+    if manifest is None:
+        raise HTTPException(404, "No app with that id in the catalog")
+    try:
+        job = await _manager(request).install(manifest, body.variant, body.settings, body.host_port)
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except DockerError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"job": _job(job)}
+
+
+@router.post("/apps/{app_id}/{action}")
+async def app_action(request: Request, app_id: str, action: str) -> dict:
+    manager = _manager(request)
+    try:
+        if action == "start":
+            await manager.start(app_id)
+        elif action == "stop":
+            await manager.stop(app_id)
+        elif action == "restart":
+            await manager.restart(app_id)
+        elif action == "update":
+            job = await manager.update(app_id, await _find(request, app_id))
+            return {"job": _job(job)}
+        else:
+            raise HTTPException(404, "Unknown action")
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except DockerError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"ok": True}
+
+
+@router.delete("/apps/{app_id}")
+async def uninstall(request: Request, app_id: str, delete_data: bool = False) -> dict:
+    try:
+        notes = await _manager(request).uninstall(app_id, delete_data)
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except DockerError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"notes": notes}
+
+
+@router.get("/apps/{app_id}/logs")
+async def logs(request: Request, app_id: str, tail: int = 200) -> dict:
+    try:
+        text = await _manager(request).logs(app_id, max(1, min(tail, 2000)))
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except DockerError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"logs": text}
+
+
+# ------------------------------------------------------------------ settings
+
+
+@router.get("/settings")
+async def get_settings(request: Request) -> dict:
+    s = _store(request).settings()
+    env_token = bool(request.app.state.settings.github_token)
+    external = s.get("services", {}).get("ai")
+    return {
+        "github": {
+            "token_set": env_token or bool(s.get("github_token")),
+            "source": "env" if env_token else ("settings" if s.get("github_token") else None),
+            "username": s.get("github_user"),
+            "scopes": s.get("github_scopes", []),
+            "kind": s.get("github_kind"),
+        },
+        "external_ai": {"url": external["url"]} if external else None,
+        "version": __version__,
+    }
+
+
+class TokenRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=500)
+
+
+@router.put("/settings/github")
+async def save_github(request: Request, body: TokenRequest) -> dict:
+    try:
+        info = await token_info(request.app.state.http, body.token.strip())
+    except GitHubError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _store(request).update_settings(
+        github_token=body.token.strip(),
+        github_user=info["username"],
+        github_scopes=info["scopes"],
+        github_kind=info["kind"],
+    )
+    _discovery(request).invalidate()
+    return await get_settings(request)
+
+
+@router.delete("/settings/github")
+async def delete_github(request: Request) -> dict:
+    _store(request).update_settings(
+        github_token=None, github_user=None, github_scopes=None, github_kind=None
+    )
+    _discovery(request).invalidate()
+    return await get_settings(request)
+
+
+class ServiceRequest(BaseModel):
+    url: str = Field(pattern=r"^https?://", max_length=500)
+    key: str = Field(min_length=4, max_length=500)
+
+
+@router.put("/settings/ai")
+async def save_external_ai(request: Request, body: ServiceRequest) -> dict:
+    """Connect an AI Platform the hub didn't install (e.g. one already running)."""
+    url = body.url.rstrip("/")
+    try:
+        resp = await request.app.state.http.get(
+            f"{url}/v1/models", headers={"Authorization": f"Bearer {body.key}"}, timeout=15
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(400, f"Couldn't reach {url}: {exc}") from exc
+    if resp.status_code == 401:
+        raise HTTPException(400, "That AI Platform rejected the API key")
+    if resp.status_code >= 400:
+        raise HTTPException(
+            400, f"{url} doesn't look like an AI Platform (HTTP {resp.status_code})"
+        )
+    store = _store(request)
+    services = store.settings().get("services", {})
+    services["ai"] = {"url": url, "key": body.key}
+    store.update_settings(services=services)
+    return await get_settings(request)
+
+
+@router.delete("/settings/ai")
+async def delete_external_ai(request: Request) -> dict:
+    store = _store(request)
+    services = store.settings().get("services", {})
+    services.pop("ai", None)
+    store.update_settings(services=services)
+    return await get_settings(request)
