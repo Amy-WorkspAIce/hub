@@ -46,6 +46,8 @@ class Setting(BaseModel):
     default: str = ""
     secret: bool = False
     required: bool = False
+    # Only ask for this with these variants (empty: all).
+    variants: list[str] = []
 
 
 class Provides(BaseModel):

@@ -301,7 +301,8 @@ function InstallDialog({
   const [values, setValues] = useState<Record<string, string>>(Object.fromEntries(m.settings.map((s) => [s.name, s.default])));
   const [port, setPort] = useState(String(app.suggested_port));
   const [busy, setBusy] = useState(false);
-  const missing = m.settings.some((s) => s.required && !values[s.name]?.trim());
+  const shown = m.settings.filter((s) => !s.variants.length || (variant && s.variants.includes(variant)));
+  const missing = shown.some((s) => s.required && !values[s.name]?.trim());
 
   return (
     <div className="dialog-backdrop" onClick={onCancel}>
@@ -330,7 +331,7 @@ function InstallDialog({
             ))}
           </fieldset>
         )}
-        {m.settings.map((s) => (
+        {shown.map((s) => (
           <label key={s.name} className="field">
             <span>
               {s.label}

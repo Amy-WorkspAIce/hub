@@ -41,7 +41,7 @@ For development, drop manifests into `<hub data>/apps.d/*.json`; they show up as
 | `variants` | Install options (e.g. AI Platform `full` with GPU vs `slim`). `gpu: true` gives the container the NVIDIA GPU (nvidia runtime or device request; falls back to CPU with a warning). |
 | `port` | The port the app listens on inside the container. The hub publishes it on a free host port (the same number when available). |
 | `data` | Container path to persist (a Docker volume `amy-<id>-data`, or `<AMY_APPS_DIR>/<id>` on the host). `null` for stateless apps. |
-| `settings` | Environment variables to ask for at install. `secret: true` hides the value in the UI. |
+| `settings` | Environment variables to ask for at install. `secret: true` hides the value in the UI; `variants: ["slim"]` asks only for those variants. |
 | `provides` | Services this app offers other apps. `{"ai": {"key_env": "AMY_API_KEY"}}`: the hub generates a key into `AMY_API_KEY`. |
 | `requires` | Services this app needs. The hub sets `url_env` to the provider's URL (`http://ai-platform:8484` when installed through the hub, or an external AI Platform from Settings) and `key_env` to its key. Required services must exist before install; **Update** reconnects them. |
 | `available` | `false` lists the app as "Coming soon" (no image published yet). |

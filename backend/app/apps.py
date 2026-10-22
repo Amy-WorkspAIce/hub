@@ -127,6 +127,8 @@ class AppManager:
 
         env: dict[str, str] = {}
         for s in manifest.settings:
+            if s.variants and variant.id not in s.variants:
+                continue
             value = (values.get(s.name) or s.default or "").strip()
             if s.required and not value:
                 raise AppError(f"{s.label} is required")

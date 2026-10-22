@@ -232,3 +232,22 @@ def test_demux():
     frame = b"\x01\x00\x00\x00\x00\x00\x00\x03abc" + b"\x02\x00\x00\x00\x00\x00\x00\x02de"
     assert demux(frame) == "abcde"
     assert demux(b"plain tty output") == "plain tty output"
+
+
+def test_settings_scoped_to_variants(client, docker, github):
+    github.manifests["Amy-WorkspAIce/ai-platform"] = {
+        **AI_MANIFEST,
+        "settings": [{"name": "AMY_OLLAMA_URL", "label": "Ollama URL", "variants": ["slim"]}],
+    }
+    client.post(
+        "/api/apps",
+        headers=AUTH,
+        json={
+            "id": "ai-platform",
+            "variant": "full",
+            "settings": {"AMY_OLLAMA_URL": "http://x:11434"},
+        },
+    )
+    wait_job(client, "ai-platform")
+    env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
+    assert "AMY_OLLAMA_URL" not in env

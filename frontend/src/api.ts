@@ -66,7 +66,7 @@ export class Api {
 }
 
 export type Variant = { id: string; name: string; tag: string; description: string; gpu: boolean };
-export type Setting = { name: string; label: string; description: string; default: string; secret: boolean; required: boolean };
+export type Setting = { name: string; label: string; description: string; default: string; secret: boolean; required: boolean; variants: string[] };
 
 export type Manifest = {
   id: string;
