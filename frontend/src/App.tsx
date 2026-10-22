@@ -13,6 +13,7 @@ export function App() {
   const [error, setError] = useState("");
   const [version, setVersion] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [updates, setUpdates] = useState(0);
 
   useEffect(() => {
     fetch("/health")
@@ -20,6 +21,15 @@ export function App() {
       .then((h) => setVersion(h.version ?? ""))
       .catch(() => {});
   }, []);
+
+  // The sidebar's update count, also when another page is open.
+  useEffect(() => {
+    if (!key) return;
+    const load = () => api.apps().then((r) => setUpdates(r.apps.filter((a) => a.update_available).length)).catch(() => undefined);
+    void load();
+    const t = setInterval(load, 10 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [api, key]);
 
   const logout = useCallback(() => {
     setApiKey("");
@@ -63,6 +73,11 @@ export function App() {
         <nav>
           <button className={view === "apps" ? "active" : ""} onClick={() => go("apps")}>
             <Icon name="apps" /> Apps
+            {updates > 0 && (
+              <span className="nav-badge" title={`${updates} update${updates === 1 ? "" : "s"} available`}>
+                {updates}
+              </span>
+            )}
           </button>
           <button className={view === "settings" ? "active" : ""} onClick={() => go("settings")}>
             <Icon name="settings" /> Settings
@@ -79,7 +94,7 @@ export function App() {
             {error}
           </p>
         )}
-        {view === "apps" && <AppsView api={api} onError={onError} onOpenSettings={() => go("settings")} />}
+        {view === "apps" && <AppsView api={api} onError={onError} onOpenSettings={() => go("settings")} onUpdates={setUpdates} />}
         {view === "settings" && <SettingsView api={api} onError={onError} onSignOut={logout} />}
       </div>
     </div>

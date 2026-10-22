@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import type { Api, AppsResponse, CatalogApp, CatalogResponse, InstalledApp, Job } from "../api";
 import { Icon } from "../icons";
 
-type Props = { api: Api; onError: (e: unknown) => void; onOpenSettings: () => void };
+type Props = { api: Api; onError: (e: unknown) => void; onOpenSettings: () => void; onUpdates?: (count: number) => void };
 
 const SERVICE_NAMES: Record<string, string> = { ai: "an AI Platform" };
 
 /** Installed apps (open, start/stop, update, logs, uninstall) and the catalog to install from. */
-export function AppsView({ api, onError, onOpenSettings }: Props) {
+export function AppsView({ api, onError, onOpenSettings, onUpdates }: Props) {
+  const [checking, setChecking] = useState(false);
   const [apps, setApps] = useState<AppsResponse | null>(null);
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [installing, setInstalling] = useState<CatalogApp | null>(null);
@@ -16,11 +17,25 @@ export function AppsView({ api, onError, onOpenSettings }: Props) {
 
   const loadApps = useCallback(async () => {
     try {
-      setApps(await api.apps());
+      const next = await api.apps();
+      setApps(next);
+      onUpdates?.(next.apps.filter((a) => a.update_available).length);
     } catch (e) {
       onError(e);
     }
-  }, [api, onError]);
+  }, [api, onError, onUpdates]);
+
+  async function checkUpdates() {
+    setChecking(true);
+    try {
+      await api.checkUpdates();
+      await loadApps();
+    } catch (e) {
+      onError(e);
+    } finally {
+      setChecking(false);
+    }
+  }
 
   const loadCatalog = useCallback(
     async (refresh = false) => {
@@ -95,7 +110,15 @@ export function AppsView({ api, onError, onOpenSettings }: Props) {
       )}
 
       <section>
-        <h2 className="label">Installed</h2>
+        <div className="section-head">
+          <h2 className="label">Installed</h2>
+          {apps.apps.length > 0 && (
+            <button className="link small" disabled={checking} onClick={() => void checkUpdates()}>
+              <Icon name="download" size={14} /> {checking ? "Checking…" : "Check for updates"}
+              {apps.updates_checked_at && !checking && <span className="muted"> · last checked {ago(apps.updates_checked_at)}</span>}
+            </button>
+          )}
+        </div>
         {apps.apps.length === 0 && pending.length === 0 ? (
           <p className="muted">Nothing installed yet. Pick an app below; start with the AI Platform.</p>
         ) : (
@@ -247,6 +270,11 @@ function InstalledCard({
         <strong>{app.name}</strong>
         <span className={`chip-status ${running ? "ok" : "off"}`}>{running ? "Running" : app.state === "missing" ? "Missing" : "Stopped"}</span>
         {variant && app.variants.length > 1 && <span className="tag">{variant.name}</span>}
+        {app.update_available && (
+          <span className="update-badge" title="A newer version is published. Update keeps your data and settings.">
+            <Icon name="download" size={12} /> Update available
+          </span>
+        )}
       </div>
       <p className="muted small">
         Port {app.host_port} · {app.status}
@@ -292,7 +320,12 @@ function InstalledCard({
         <button className="link" disabled={busy || !running} onClick={() => onAction(app, "restart")}>
           <Icon name="restart" size={14} /> Restart
         </button>
-        <button className="link" disabled={busy} onClick={() => onAction(app, "update")} title="Download the latest version and recreate the container (data and settings are kept)">
+        <button
+          className={app.update_available ? "secondary update-ready" : "link"}
+          disabled={busy}
+          onClick={() => onAction(app, "update")}
+          title="Download the latest version and recreate the container (data and settings are kept)"
+        >
           <Icon name="download" size={14} /> Update
         </button>
         <button className="link" onClick={onLogs}>
@@ -450,4 +483,12 @@ function LogsDialog({ api, app, onClose }: { api: Api; app: InstalledApp; onClos
       </div>
     </div>
   );
+}
+
+function ago(epoch: number): string {
+  const s = Date.now() / 1000 - epoch;
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
 }

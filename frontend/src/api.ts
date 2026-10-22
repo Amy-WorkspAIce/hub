@@ -56,6 +56,7 @@ export class Api {
   uninstall = (id: string, deleteData: boolean) =>
     this.request<{ notes: string[] }>(`/api/apps/${id}?delete_data=${deleteData}`, { method: "DELETE" });
   credentials = (id: string) => this.request<{ key: string; port: number }>(`/api/apps/${id}/credentials`);
+  checkUpdates = () => this.request<{ updates: Record<string, { available: boolean | null; error: string | null }> }>("/api/apps/check-updates", { method: "POST" });
   logs = (id: string) => this.request<{ logs: string }>(`/api/apps/${id}/logs?tail=300`);
   settings = () => this.request<HubSettings>("/api/settings");
   saveGithubToken = (token: string) =>
@@ -124,6 +125,7 @@ export type InstalledApp = {
   state: string;
   status: string;
   job: Job | null;
+  update_available: boolean;
   installed_at: number;
   updated_at: number;
 };
@@ -132,6 +134,7 @@ export type AppsResponse = {
   apps: InstalledApp[];
   pending: { id: string; job: Job }[];
   docker_error: string | null;
+  updates_checked_at: number | null;
   services: { ai: { url: string; source: string } | null };
 };
 

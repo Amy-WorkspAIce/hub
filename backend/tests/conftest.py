@@ -29,6 +29,7 @@ def make_client(tmp_path, docker, github):
             data_dir=tmp_path,
             api_key="test-key",
             static_dir=tmp_path / "no-static",
+            update_check_hours=0,
             **overrides,
         )
         app = create_app(

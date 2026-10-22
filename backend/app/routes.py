@@ -116,7 +116,9 @@ async def _find(request: Request, app_id: str):
 # ------------------------------------------------------------------ apps
 
 
-def _public_app(app: InstalledApp, state: dict | None, job: Job | None) -> dict:
+def _public_app(
+    app: InstalledApp, state: dict | None, job: Job | None, update: dict | None = None
+) -> dict:
     m = app.manifest
     secret_names = {s.name for s in m.settings if s.secret}
     secret_names |= m.generated_keys()
@@ -141,6 +143,7 @@ def _public_app(app: InstalledApp, state: dict | None, job: Job | None) -> dict:
         "state": (state or {}).get("state", "missing"),
         "status": (state or {}).get("status", "Container not found"),
         "job": _job(job),
+        "update_available": bool(update and update.get("available")),
         "installed_at": app.installed_at,
         "updated_at": app.updated_at,
     }
@@ -155,7 +158,10 @@ async def list_apps(request: Request) -> dict:
     except DockerError as exc:
         states, docker_error = {}, str(exc)
     installed = _store(request).apps()
-    apps = [_public_app(a, states.get(a.id), manager.jobs.get(a.id)) for a in installed.values()]
+    apps = [
+        _public_app(a, states.get(a.id), manager.jobs.get(a.id), manager.updates.get(a.id))
+        for a in installed.values()
+    ]
     # Installs in progress (not saved until the container exists).
     pending = [
         {"id": app_id, "job": _job(job)}
@@ -167,6 +173,7 @@ async def list_apps(request: Request) -> dict:
         "apps": apps,
         "pending": pending,
         "docker_error": docker_error,
+        "updates_checked_at": manager.updates_checked_at or None,
         "services": {"ai": {"url": ai.url, "source": ai.source} if ai else None},
     }
 
@@ -190,6 +197,12 @@ async def install(request: Request, body: InstallRequest) -> dict:
     except DockerError as exc:
         raise HTTPException(502, str(exc)) from exc
     return {"job": _job(job)}
+
+
+@router.post("/apps/check-updates")
+async def check_updates(request: Request) -> dict:
+    results = await _manager(request).check_updates(request.app.state.http)
+    return {"updates": results}
 
 
 @router.post("/apps/{app_id}/{action}")

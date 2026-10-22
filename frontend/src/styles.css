@@ -133,3 +133,8 @@ a.button.disabled { opacity: 0.45; pointer-events: none; }
 .segmented button { border: none; border-radius: 0; background: var(--night-100); }
 .segmented button + button { border-left: 1px solid var(--line-strong); }
 .segmented button.active { background: var(--magenta-soft); color: var(--ink); }
+
+/* ---- updates ---- */
+.update-badge { display: inline-flex; align-items: center; gap: 4px; font: var(--type-readout); letter-spacing: var(--type-readout-tracking); text-transform: uppercase; padding: 1px var(--space-2); color: var(--on-solar); background: var(--solar); }
+button.update-ready { border-color: var(--solar); color: var(--solar); }
+.nav-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font: var(--type-readout); background: var(--solar); color: var(--on-solar); border-radius: 9px; }

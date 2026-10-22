@@ -1,5 +1,7 @@
 """Application entrypoint: ``uvicorn app.main:create_app --factory``."""
 
+import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -29,7 +31,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        checker = (
+            asyncio.create_task(_check_updates_regularly(app))
+            if settings.update_check_hours > 0
+            else None
+        )
         yield
+        if checker:
+            checker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await checker
         await app.state.docker.close()
         await app.state.http.aclose()
 
@@ -54,6 +65,17 @@ def create_app(
     app.include_router(routes.router)
     _mount_frontend(app, settings)
     return app
+
+
+async def _check_updates_regularly(app: FastAPI) -> None:
+    """Look for app updates shortly after start, then every few hours."""
+    await asyncio.sleep(20)
+    while True:
+        try:
+            await app.state.apps.check_updates(app.state.http)
+        except Exception:  # noqa: BLE001 - a failed check must never stop the loop
+            logging.getLogger(__name__).exception("Update check failed")
+        await asyncio.sleep(app.state.settings.update_check_hours * 3600)
 
 
 def _mount_frontend(app: FastAPI, settings: Settings) -> None:

@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # Normally set on the Settings page; this takes precedence when set.
     github_token: str | None = None
     catalog_ttl_minutes: float = 30
+    # How often to check for app updates (0 turns automatic checks off).
+    update_check_hours: float = 6
 
     # The Docker network the suite's containers share, and their name prefix.
     network: str = "amy-suite"

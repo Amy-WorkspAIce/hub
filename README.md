@@ -13,6 +13,8 @@ pick as their own containers, connects them to each other, and keeps them update
   persistent data, and the NVIDIA GPU passed through when the app needs it.
 - **Automatic wiring.** Installing the AI Platform generates its API key; apps that need AI get
   its address and key passed in. Already running an AI Platform? Connect it in Settings.
+- **Update alerts:** the hub checks GitHub's registry for newer images of each installed app
+  (on start, every 6 hours, or on demand) and badges the ones with an update.
 - **Manage everything:** open (signs you in with the key the hub generated), copy an app's API
   key, start/stop, restart, update (data and settings are kept), logs, uninstall (keep or
   delete data).
@@ -60,6 +62,7 @@ sent back to the browser.
 | `AMY_GITHUB_TOKEN` | | Classic token (`repo`, `read:packages`) for private apps. Can be set in Settings instead. |
 | `AMY_GITHUB_ORG` / `AMY_APP_TOPIC` | `Amy-WorkspAIce` / `amy-workspaice-app` | Where apps are discovered. |
 | `AMY_DOCKER_HOST` | `unix:///var/run/docker.sock` | Or `tcp://host:2375`. |
+| `AMY_UPDATE_CHECK_HOURS` | `6` | How often to check for app updates; `0` turns automatic checks off. |
 | `AMY_NETWORK` | `amy-suite` | Docker network the apps share. |
 | `PUID` / `PGID` | | Passed to apps that drop root (Unraid: 99/100). |
 

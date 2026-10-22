@@ -285,3 +285,36 @@ def test_update_adds_a_key_to_older_installs(client, docker, github):
     client.post("/api/apps/tavern/update", headers=AUTH)
     wait_job(client, "tavern")
     assert client.get("/api/apps/tavern/credentials", headers=AUTH).json()["key"].startswith("amy-")
+
+
+def test_update_available_badge(client, docker, github):
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    apps = client.get("/api/apps", headers=AUTH).json()
+    assert apps["apps"][0]["update_available"] is False and apps["updates_checked_at"] is None
+
+    # A newer image was published for the tag the app runs.
+    github.registry["amy-workspaice/ai-platform:slim"] = "sha256:new"
+    r = client.post("/api/apps/check-updates", headers=AUTH).json()
+    assert r["updates"]["ai-platform"]["available"] is True
+    apps = client.get("/api/apps", headers=AUTH).json()
+    assert apps["apps"][0]["update_available"] is True and apps["updates_checked_at"]
+
+    # Updating clears it; a fresh check against the new local digest agrees.
+    client.post("/api/apps/ai-platform/update", headers=AUTH)
+    wait_job(client, "ai-platform")
+    assert client.get("/api/apps", headers=AUTH).json()["apps"][0]["update_available"] is False
+    docker.repo_digests["sha256:amy-ai-platform"] = [
+        "ghcr.io/amy-workspaice/ai-platform@sha256:new"
+    ]
+    assert (
+        client.post("/api/apps/check-updates", headers=AUTH).json()["updates"]["ai-platform"][
+            "available"
+        ]
+        is False
+    )
+
+    # Registry trouble is reported per app, not as a failure.
+    github.registry.clear()
+    r = client.post("/api/apps/check-updates", headers=AUTH).json()["updates"]["ai-platform"]
+    assert r["available"] is None and "404" in r["error"]

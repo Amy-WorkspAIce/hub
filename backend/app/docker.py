@@ -118,6 +118,14 @@ class Docker:
             params["filters"] = json.dumps({"label": [label]})
         return (await self._request("GET", "/containers/json", params=params)).json()
 
+    async def image(self, image_id: str) -> dict | None:
+        try:
+            return (await self._request("GET", f"/images/{image_id}/json")).json()
+        except DockerError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
     async def inspect(self, name: str) -> dict | None:
         try:
             return (await self._request("GET", f"/containers/{name}/json")).json()

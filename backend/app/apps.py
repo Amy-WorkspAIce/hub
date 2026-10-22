@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from app.config import Settings
 from app.docker import Docker, DockerError
 from app.manifest import AppManifest
+from app.registry import RegistryError, remote_digest
 from app.store import InstalledApp, Store
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,9 @@ class AppManager:
         self.store = store
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task] = set()
+        # app id -> {"available": bool | None, "checked_at": float, "error": str | None}
+        self.updates: dict[str, dict] = {}
+        self.updates_checked_at: float = 0
 
     def container(self, app_id: str) -> str:
         return f"{self.settings.container_prefix}{app_id}"
@@ -308,6 +312,11 @@ class AppManager:
                 self.store.save_app(app)
                 await self.docker.start(self.container(app_id))
                 job.phase = "Updated"
+                self.updates[app_id] = {
+                    "available": False,
+                    "checked_at": time.time(),
+                    "error": None,
+                }
             except (DockerError, AppError) as exc:
                 job.error = str(exc)
             finally:
@@ -342,6 +351,36 @@ class AppManager:
         self.store.remove_app(app_id)
         self.jobs.pop(app_id, None)
         return notes
+
+    async def check_updates(self, client) -> dict[str, dict]:
+        """For each installed app: is a newer image published for its tag than the one running?"""
+        s = self.store.settings()
+        token = self.settings.github_token or s.get("github_token")
+        running: dict[str, str] = {}
+        try:
+            for c in await self.docker.containers(label=LABEL):
+                app_id = (c.get("Labels") or {}).get(LABEL)
+                if app_id and c.get("ImageID"):
+                    running[app_id] = c["ImageID"]
+        except DockerError:
+            return self.updates
+        results: dict[str, dict] = {}
+        for app in self.store.apps().values():
+            entry: dict = {"available": None, "checked_at": time.time(), "error": None}
+            try:
+                tag = app.manifest.variant(app.variant).tag
+                latest = await remote_digest(
+                    client, app.manifest.image, tag, s.get("github_user"), token
+                )
+                image = await self.docker.image(running[app.id]) if app.id in running else None
+                local = {d.split("@", 1)[-1] for d in (image or {}).get("RepoDigests") or []}
+                entry["available"] = bool(local) and latest not in local
+            except (RegistryError, DockerError, KeyError) as exc:
+                entry["error"] = str(exc)
+            results[app.id] = entry
+        self.updates = results
+        self.updates_checked_at = time.time()
+        return results
 
     async def status(self) -> dict[str, dict]:
         """Live container state per installed app id."""

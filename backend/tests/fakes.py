@@ -39,6 +39,8 @@ class FakeDocker:
         self.pulls: list[tuple[str, str, dict | None]] = []
         self.runtimes = runtimes or {"runc": {}}
         self.pull_error: str | None = None
+        # image id -> RepoDigests (what Docker recorded when it pulled the image)
+        self.repo_digests: dict[str, list[str]] = {}
         # Containers the hub didn't create, holding host ports.
         self.foreign = [
             {"Names": ["/other"], "Labels": {}, "State": "running", "Ports": [{"PublicPort": p}]}
@@ -80,7 +82,7 @@ class FakeDocker:
                 binding = cfg["HostConfig"]["PortBindings"]
                 ports = [{"PublicPort": int(b[0]["HostPort"])} for b in binding.values()]
                 out.append({"Names": [f"/{name}"], "Labels": cfg["Labels"], "State": c["state"],
-                            "Status": c["state"].title(), "Ports": ports})  # fmt: skip
+                            "Status": c["state"].title(), "Ports": ports, "ImageID": f"sha256:{name}"})  # fmt: skip
             if label:
                 return httpx.Response(200, json=[c for c in out if label in c["Labels"]])
             return httpx.Response(200, json=out + self.foreign)
@@ -120,6 +122,17 @@ class FakeDocker:
             elif action == "json":
                 return httpx.Response(200, json={"Name": name, "State": {"Status": c["state"]}})
             return httpx.Response(204)
+        if parts[0] == "images" and len(parts) == 3 and parts[2] == "json":
+            image_id = parts[1]
+            name = image_id.removeprefix("sha256:")
+            default = (
+                [f"{self.containers[name]['config']['Image'].rsplit(':', 1)[0]}@sha256:old"]
+                if name in self.containers
+                else []
+            )
+            return httpx.Response(
+                200, json={"Id": image_id, "RepoDigests": self.repo_digests.get(image_id, default)}
+            )
         if parts[0] == "volumes" and method == "DELETE":
             self.volumes_removed.append(parts[1])
             return httpx.Response(204)
@@ -145,12 +158,23 @@ class FakeGitHub:
         }
         self.down = False
         self.ai_platforms: dict[str, str] = {}  # external AI Platform url -> key
+        self.registry: dict[str, str] = {}  # "repo:tag" -> latest digest on ghcr.io
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         host, path = request.url.host, request.url.path
+        if host == "ghcr.io":
+            if path == "/token":
+                return httpx.Response(200, json={"token": "registry-token"})
+            repo, _, tag = path.removeprefix("/v2/").partition("/manifests/")
+            digest = self.registry.get(f"{repo}:{tag}")
+            return (
+                httpx.Response(200, headers={"docker-content-digest": digest})
+                if digest
+                else httpx.Response(404)
+            )
         if host != "api.github.com":
             base = f"{request.url.scheme}://{request.url.netloc.decode()}"
             if path == "/v1/models" and base in self.ai_platforms:
