@@ -30,6 +30,13 @@ def new_key() -> str:
     return "amy-" + secrets.token_urlsafe(32)
 
 
+def free_from(port: int, used: set[int]) -> int:
+    """The first port at or after ``port`` that nothing uses."""
+    while port in used:
+        port += 1
+    return port
+
+
 class AppError(Exception):
     """A problem the user can fix (shown as a 400)."""
 
@@ -100,10 +107,7 @@ class AppManager:
 
     async def suggest_port(self, manifest: AppManifest, used: set[int] | None = None) -> int:
         used = used if used is not None else await self.used_ports()
-        port = manifest.port
-        while port in used:
-            port += 1
-        return port
+        return free_from(manifest.port, used)
 
     async def gpu_mode(self) -> str | None:
         """How to give containers the GPU: the nvidia runtime (Unraid's Nvidia plugin) or
@@ -171,6 +175,8 @@ class AppManager:
             id=manifest.id, manifest=manifest, variant=variant.id, host_port=port, env=env,
             gpu=variant.gpu,
         )  # fmt: skip
+        if manifest.https_port:
+            app.https_host_port = free_from(manifest.https_port, used | {port})
         job = Job(manifest.id, "install")
         self.jobs[manifest.id] = job
         self._spawn(self._install(app, job))
@@ -236,8 +242,11 @@ class AppManager:
         m = app.manifest
         variant = m.variant(app.variant)
         port = f"{m.port}/tcp"
+        bindings = {port: [{"HostPort": str(app.host_port)}]}
+        if m.https_port and app.https_host_port:
+            bindings[f"{m.https_port}/tcp"] = [{"HostPort": str(app.https_host_port)}]
         host: dict = {
-            "PortBindings": {port: [{"HostPort": str(app.host_port)}]},
+            "PortBindings": bindings,
             "RestartPolicy": {"Name": "unless-stopped"},
             "NetworkMode": self.settings.network,
         }
@@ -255,7 +264,7 @@ class AppManager:
         return {
             "Image": f"{m.image}:{variant.tag}",
             "Env": [f"{k}={v}" for k, v in sorted(app.env.items())],
-            "ExposedPorts": {port: {}},
+            "ExposedPorts": {p: {} for p in bindings},
             "Labels": {
                 LABEL: app.id,
                 "amy.hub.variant": variant.id,
@@ -299,6 +308,12 @@ class AppManager:
                 manifest = None  # the variant was dropped; keep running what we have
             else:
                 app.manifest = manifest
+        # Apps that started serving HTTPS since they were installed get a host port for it.
+        if app.manifest.https_port and not app.https_host_port:
+            used = await self.used_ports()
+            app.https_host_port = free_from(app.manifest.https_port, used | {app.host_port})
+        elif not app.manifest.https_port:
+            app.https_host_port = None
         # Apps installed before they declared a key get one now.
         for name in app.manifest.generated_keys():
             app.env.setdefault(name, new_key())

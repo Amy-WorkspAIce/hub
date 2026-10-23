@@ -73,6 +73,9 @@ class AppManifest(BaseModel):
     image: str = Field(pattern=r"^[a-z0-9][a-z0-9./_-]*$")
     variants: list[Variant] = Field(default_factory=lambda: [Variant(id="default", name="Default")])
     port: int = Field(ge=1, le=65535)
+    # The same app over HTTPS, if it serves that too (browsers allow the microphone only on
+    # secure pages). Mapped to a host port of its own.
+    https_port: int | None = Field(default=None, ge=1, le=65535)
     health: str = "/health"
     data: str | None = "/data"
     settings: list[Setting] = []

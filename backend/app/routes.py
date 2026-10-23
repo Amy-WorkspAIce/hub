@@ -134,6 +134,7 @@ def _public_app(
         "variants": [v.model_dump() for v in m.variants],
         "image": m.image,
         "host_port": app.host_port,
+        "https_host_port": app.https_host_port,
         "gpu": app.gpu,
         "provides": list(m.provides),
         "has_key": bool(m.own_key_env() and app.env.get(m.own_key_env() or "")),

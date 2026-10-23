@@ -40,6 +40,7 @@ For development, drop manifests into `<hub data>/apps.d/*.json`; they show up as
 | `image` | Image without tag; each variant supplies the tag. |
 | `variants` | Install options (e.g. AI Platform `full` with GPU vs `slim`). `gpu: true` gives the container the NVIDIA GPU (nvidia runtime or device request; falls back to CPU with a warning). |
 | `port` | The port the app listens on inside the container. The hub publishes it on a free host port (the same number when available). |
+| `https_port` | Optional: a second port where the app serves the same thing over HTTPS (the AI Platform uses `8443`, with a self-signed certificate, because browsers only allow the microphone on secure pages). The hub publishes it on a free host port too, and shows **Open with HTTPS**. Apps that gain it later get a port on the next **Update**. |
 | `data` | Container path to persist (a Docker volume `amy-<id>-data`, or `<AMY_APPS_DIR>/<id>` on the host). `null` for stateless apps. |
 | `settings` | Environment variables to ask for at install. `secret: true` hides the value in the UI; `variants: ["slim"]` asks only for those variants. |
 | `provides` | Services this app offers other apps. `{"ai": {"key_env": "AMY_API_KEY"}}`: the hub generates a key into `AMY_API_KEY`. |

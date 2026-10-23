@@ -22,6 +22,7 @@ class InstalledApp(BaseModel):
     manifest: AppManifest
     variant: str
     host_port: int
+    https_host_port: int | None = None
     env: dict[str, str] = {}
     gpu: bool = False
     installed_at: float = 0

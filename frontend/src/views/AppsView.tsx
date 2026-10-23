@@ -279,7 +279,26 @@ function InstalledCard({
   const running = app.state === "running";
   const busy = !!app.job && !app.job.done;
   const variant = app.variants.find((v) => v.id === app.variant);
-  const url = `${window.location.protocol}//${window.location.hostname}:${app.host_port}`;
+  // Open over HTTPS when the hub page itself is, and the app serves it too.
+  const secure = window.location.protocol === "https:" && app.https_host_port;
+  const url = secure
+    ? `https://${window.location.hostname}:${app.https_host_port}`
+    : `http://${window.location.hostname}:${app.host_port}`;
+  const httpsUrl = app.https_host_port ? `https://${window.location.hostname}:${app.https_host_port}` : null;
+
+  async function openSignedIn(base: string) {
+    // Open the tab now (a popup opened after an await gets blocked), then sign in.
+    const tab = window.open("about:blank", "_blank");
+    try {
+      const { key } = await api.credentials(app.id);
+      const target = `${base}/#amy-key=${encodeURIComponent(key)}`;
+      if (tab) tab.location.href = target;
+      else window.location.href = target;
+    } catch (e) {
+      tab?.close();
+      onError(e);
+    }
+  }
   return (
     <div className="card app-card">
       <div className="app-head">
@@ -293,7 +312,8 @@ function InstalledCard({
         )}
       </div>
       <p className="muted small">
-        Port {app.host_port} · {app.status}
+        Port {app.host_port}
+        {app.https_host_port ? ` (HTTPS ${app.https_host_port})` : ""} · {app.status}
         {app.provides.includes("ai") ? " · provides AI to other apps" : ""}
       </p>
       {app.job && (!app.job.done || app.job.error || app.job.warning) && <JobProgress job={app.job} />}
@@ -303,19 +323,7 @@ function InstalledCard({
             className="secondary"
             disabled={!running}
             title="Opens the app and signs you in with the key the hub generated"
-            onClick={async () => {
-              // Open the tab now (a popup opened after an await gets blocked), then sign in.
-              const tab = window.open("about:blank", "_blank");
-              try {
-                const { key } = await api.credentials(app.id);
-                const target = `${url}/#amy-key=${encodeURIComponent(key)}`;
-                if (tab) tab.location.href = target;
-                else window.location.href = target;
-              } catch (e) {
-                tab?.close();
-                onError(e);
-              }
-            }}
+            onClick={() => void openSignedIn(url)}
           >
             <Icon name="external" size={14} /> Open
           </button>
@@ -323,6 +331,16 @@ function InstalledCard({
           <a className={`button secondary ${running ? "" : "disabled"}`} href={url} target="_blank" rel="noreferrer">
             <Icon name="external" size={14} /> Open
           </a>
+        )}
+        {httpsUrl && !secure && (
+          <button
+            className="link"
+            disabled={!running}
+            title="The same app over HTTPS, so the browser allows the microphone. It uses a self-signed certificate: your browser warns once."
+            onClick={() => (app.has_key ? void openSignedIn(httpsUrl) : window.open(httpsUrl, "_blank", "noreferrer"))}
+          >
+            Open with HTTPS
+          </button>
         )}
         {admin && (
         <>

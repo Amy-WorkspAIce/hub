@@ -126,6 +126,24 @@ def test_ports_avoid_conflicts(make_client, docker):
     assert binding == {"8484/tcp": [{"HostPort": "8485"}]}
 
 
+def test_https_port_gets_its_own_host_port(tmp_path, make_client, docker):
+    (tmp_path / "apps.d").mkdir()
+    (tmp_path / "apps.d" / "x.json").write_text(
+        '{"id": "x", "name": "X", "image": "x/y", "port": 9000, "https_port": 9443}'
+    )
+    docker.foreign = [
+        {"Names": ["/other"], "Labels": {}, "State": "running", "Ports": [{"PublicPort": 9443}]}
+    ]
+    with make_client() as client:
+        client.post("/api/apps", headers=AUTH, json={"id": "x"})
+        wait_job(client, "x")
+        app = next(a for a in client.get("/api/apps", headers=AUTH).json()["apps"])
+    assert app["host_port"] == 9000 and app["https_host_port"] == 9444
+    cfg = docker.containers["amy-x"]["config"]
+    assert cfg["HostConfig"]["PortBindings"]["9443/tcp"] == [{"HostPort": "9444"}]
+    assert set(cfg["ExposedPorts"]) == {"9000/tcp", "9443/tcp"}
+
+
 def test_gpu_runtime_and_fallback(make_client, docker):
     docker.runtimes = {"runc": {}, "nvidia": {}}
     with make_client() as client:

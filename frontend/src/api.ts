@@ -130,6 +130,7 @@ export type InstalledApp = {
   variants: Variant[];
   image: string;
   host_port: number;
+  https_host_port?: number | null;
   gpu: boolean;
   provides: string[];
   requires: string[];
