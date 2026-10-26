@@ -146,6 +146,8 @@ def _public_app(
         },
         "state": (state or {}).get("state", "missing"),
         "status": (state or {}).get("status", "Container not found"),
+        "stop_reason": (state or {}).get("reason"),
+        "stopped_at": (state or {}).get("stopped_at"),
         "job": _job(job),
         "update_available": bool(update and update.get("available")),
         "installed_at": app.installed_at,

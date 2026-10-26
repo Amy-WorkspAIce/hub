@@ -316,6 +316,12 @@ function InstalledCard({
         {app.https_host_port ? ` (HTTPS ${app.https_host_port})` : ""} · {app.status}
         {app.provides.includes("ai") ? " · provides AI to other apps" : ""}
       </p>
+      {!running && app.stop_reason && (
+        <p className={`small stop-reason ${app.stop_reason === "Stopped" ? "muted" : "error"}`}>
+          {app.stop_reason}
+          {app.stopped_at ? ` · ${new Date(app.stopped_at).toLocaleString()}` : ""}
+        </p>
+      )}
       {app.job && (!app.job.done || app.job.error || app.job.warning) && <JobProgress job={app.job} />}
       <div className="app-actions">
         {app.has_key ? (

@@ -37,11 +37,13 @@ def create_app(
             if settings.update_check_hours > 0
             else None
         )
+        watcher = asyncio.create_task(_watch_apps(app))
         yield
-        if checker:
-            checker.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await checker
+        for task in (checker, watcher):
+            if task:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
         await app.state.docker.close()
         await app.state.http.aclose()
 
@@ -77,10 +79,22 @@ async def _check_updates_regularly(app: FastAPI) -> None:
     await asyncio.sleep(20)
     while True:
         try:
+            await app.state.apps.prune_images()  # images left by updates, including older hubs'
             await app.state.apps.check_updates(app.state.http)
         except Exception:  # noqa: BLE001 - a failed check must never stop the loop
             logging.getLogger(__name__).exception("Update check failed")
         await asyncio.sleep(app.state.settings.update_check_hours * 3600)
+
+
+async def _watch_apps(app: FastAPI) -> None:
+    """Every minute, start apps that failed to start (see AppManager.watch)."""
+    await asyncio.sleep(30)
+    while True:
+        try:
+            await app.state.apps.watch()
+        except Exception:  # noqa: BLE001 - keep watching
+            logging.getLogger(__name__).exception("App watchdog failed")
+        await asyncio.sleep(60)
 
 
 def _mount_frontend(app: FastAPI, settings: Settings) -> None:

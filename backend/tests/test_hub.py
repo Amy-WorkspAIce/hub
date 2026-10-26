@@ -196,11 +196,19 @@ def test_lifecycle_update_logs_uninstall(client, docker):
     assert docker.containers["amy-ai-platform"]["state"] == "running"
     assert client.get("/api/apps/ai-platform/logs", headers=AUTH).json()["logs"] == "hello"
 
+    # Untagged images: the one the update replaces, one a container still runs, someone else's.
+    repo = "ghcr.io/amy-workspaice/ai-platform"
+    docker.dangling = [
+        {"Id": "sha256:previous", "RepoDigests": [f"{repo}@sha256:aaa"]},
+        {"Id": "sha256:amy-ai-platform", "RepoDigests": [f"{repo}@sha256:bbb"]},
+        {"Id": "sha256:plex", "RepoDigests": ["plexinc/pms-docker@sha256:ccc"]},
+    ]
     client.post("/api/apps/ai-platform/update", headers=AUTH)
     job = wait_job(client, "ai-platform")
     assert job["action"] == "update" and job["error"] is None and len(docker.pulls) == 2
     env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
     assert env["AMY_API_KEY"] == key  # keys survive updates
+    assert docker.images_removed == ["sha256:previous"]  # no orphans left behind
 
     assert client.post("/api/apps/ai-platform/explode", headers=AUTH).status_code == 404
     client.delete("/api/apps/ai-platform?delete_data=true", headers=AUTH)
@@ -339,3 +347,28 @@ def test_update_available_badge(client, docker, github):
     github.registry.clear()
     r = client.post("/api/apps/check-updates", headers=AUTH).json()["updates"]["ai-platform"]
     assert r["available"] is None and "404" in r["error"]
+
+
+def test_watchdog_starts_apps_that_failed_to_start(client, docker):
+    import asyncio
+
+    apps = client.app.state.apps
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/apps/ai-platform/stop", headers=AUTH)
+    assert asyncio.run(apps.watch()) == []  # stopped on purpose: stays stopped
+    assert client.get("/api/apps", headers=AUTH).json()  # still listed
+
+    # The server rebooted before the GPU driver was ready: the start failed.
+    docker.start_error = 'could not select device driver "nvidia" with capabilities: [[gpu]]'
+    assert client.post("/api/apps/ai-platform/start", headers=AUTH).status_code >= 400
+    status = asyncio.run(apps.status())["ai-platform"]
+    assert status["reason"].startswith("Couldn't start: could not select device driver")
+
+    assert asyncio.run(apps.watch()) == []  # tried, still failing; backs off
+    docker.start_error = None
+    assert asyncio.run(apps.watch()) == []  # not yet: waiting out the back-off
+    apps.revivals["ai-platform"] = (1, 0.0)
+    assert asyncio.run(apps.watch()) == ["ai-platform"]
+    assert docker.containers["amy-ai-platform"]["state"] == "running"
+    assert "ai-platform" not in apps.revivals or asyncio.run(apps.watch()) == []

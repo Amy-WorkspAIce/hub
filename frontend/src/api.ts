@@ -138,6 +138,9 @@ export type InstalledApp = {
   settings: Record<string, string>;
   state: string;
   status: string;
+  /** Why it isn't running (start error, out of memory, exit code). */
+  stop_reason?: string | null;
+  stopped_at?: string | null;
   job: Job | null;
   update_available: boolean;
   installed_at: number;

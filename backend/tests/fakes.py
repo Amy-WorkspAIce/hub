@@ -39,8 +39,13 @@ class FakeDocker:
         self.pulls: list[tuple[str, str, dict | None]] = []
         self.runtimes = runtimes or {"runc": {}}
         self.pull_error: str | None = None
+        # Starting a container fails with this (e.g. the GPU driver isn't loaded yet).
+        self.start_error: str | None = None
         # image id -> RepoDigests (what Docker recorded when it pulled the image)
         self.repo_digests: dict[str, list[str]] = {}
+        # Untagged images (GET /images/json?filters=dangling) and the ones deleted.
+        self.dangling: list[dict] = []
+        self.images_removed: list[str] = []
         # Containers the hub didn't create, holding host ports.
         self.foreign = [
             {"Names": ["/other"], "Labels": {}, "State": "running", "Ports": [{"PublicPort": p}]}
@@ -112,16 +117,28 @@ class FakeDocker:
             if c is None:
                 return httpx.Response(404, json={"message": "No such container"})
             action = parts[2]
+            if action == "start" and self.start_error:
+                c["error"] = self.start_error
+                return httpx.Response(500, json={"message": self.start_error})
             if action in ("start", "restart"):
-                c["state"] = "running"
+                c["state"], c["error"] = "running", ""
             elif action == "stop":
                 c["state"] = "exited"
             elif action == "logs":
                 frame = b"\x01\x00\x00\x00" + (5).to_bytes(4, "big") + b"hello"
                 return httpx.Response(200, content=frame)
             elif action == "json":
-                return httpx.Response(200, json={"Name": name, "State": {"Status": c["state"]}})
+                state = {"Status": c["state"], "Running": c["state"] == "running",
+                         "Error": c.get("error", ""), "ExitCode": 0, "OOMKilled": False}  # fmt: skip
+                return httpx.Response(200, json={"Name": name, "State": state})
             return httpx.Response(204)
+        if path == "/images/json":
+            return httpx.Response(200, json=self.dangling)
+        if parts[0] == "images" and method == "DELETE":
+            image_id = "/".join(parts[1:])
+            self.dangling = [i for i in self.dangling if i["Id"] != image_id]
+            self.images_removed.append(image_id)
+            return httpx.Response(200, json=[{"Deleted": image_id}])
         if parts[0] == "images" and len(parts) == 3 and parts[2] == "json":
             image_id = parts[1]
             name = image_id.removeprefix("sha256:")

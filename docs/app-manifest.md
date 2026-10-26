@@ -50,3 +50,11 @@ For development, drop manifests into `<hub data>/apps.d/*.json`; they show up as
 
 Apps should serve `GET /health` and read everything from environment variables. Data written
 outside `data` is lost on update, because the hub recreates the container from the new image.
+After an update the hub deletes the app's previous image once no container uses it, and it
+sweeps any other untagged images of installed apps at startup and before each update check,
+so updates don't leave orphan images behind.
+
+Containers run with `unless-stopped`, so Docker restarts apps that crash. Docker doesn't retry
+a container whose *start* failed (on a reboot before the GPU driver is ready, say), so the hub
+checks every minute and starts those again, backing off from 1 to 30 minutes. Apps someone
+stopped stay stopped. The Apps page shows why a stopped app isn't running and since when.

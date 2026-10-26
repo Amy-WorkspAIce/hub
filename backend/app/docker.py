@@ -118,6 +118,20 @@ class Docker:
             params["filters"] = json.dumps({"label": [label]})
         return (await self._request("GET", "/containers/json", params=params)).json()
 
+    async def images(self, dangling: bool = False) -> list[dict]:
+        params = {"filters": json.dumps({"dangling": ["true"]})} if dangling else {}
+        return (await self._request("GET", "/images/json", params=params)).json()
+
+    async def remove_image(self, image_id: str) -> bool:
+        """Delete an image; False if it's gone already or still in use."""
+        try:
+            await self._request("DELETE", f"/images/{image_id}")
+        except DockerError as exc:
+            if exc.status in (404, 409):
+                return False
+            raise
+        return True
+
     async def image(self, image_id: str) -> dict | None:
         try:
             return (await self._request("GET", f"/images/{image_id}/json")).json()

@@ -20,6 +20,23 @@ from app.store import InstalledApp, Store
 
 log = logging.getLogger(__name__)
 
+
+def stop_reason(state: dict) -> str:
+    """Why a container isn't running, from ``docker inspect``'s State."""
+    if state.get("Error"):
+        return f"Couldn't start: {state['Error']}"
+    if state.get("OOMKilled"):
+        return "Ran out of memory"
+    if state.get("Status") == "created":
+        return "Never started"
+    code = state.get("ExitCode")
+    if code in (None, 0, 143):
+        return "Stopped"
+    if code == 137:
+        return "Killed (exit code 137: out of memory, or stopped forcefully)"
+    return f"Exited with code {code}"
+
+
 # The suite icon, from the public brand repo (app repos may be private, so their raw files
 # aren't reachable without a token).
 DEFAULT_ICON = "https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/logos/amy-workspaice-app-icon-512.png"
@@ -70,6 +87,8 @@ class AppManager:
         self._tasks: set[asyncio.Task] = set()
         # app id -> {"available": bool | None, "checked_at": float, "error": str | None}
         self.updates: dict[str, dict] = {}
+        # Watchdog: restart attempts per app, and when the next one may happen.
+        self.revivals: dict[str, tuple[int, float]] = {}
         self.updates_checked_at: float = 0
 
     def container(self, app_id: str) -> str:
@@ -336,6 +355,7 @@ class AppManager:
                 self.store.save_app(app)
                 await self.docker.start(self.container(app_id))
                 job.phase = "Updated"
+                await self.prune_images()
                 self.updates[app_id] = {
                     "available": False,
                     "checked_at": time.time(),
@@ -376,6 +396,24 @@ class AppManager:
         self.jobs.pop(app_id, None)
         return notes
 
+    async def prune_images(self) -> int:
+        """Delete old images of installed apps: the untagged ones an update leaves behind
+        (Unraid lists them as orphans), when no container uses them. Returns how many."""
+        repos = {a.manifest.image for a in self.store.apps().values()}
+        try:
+            used = {c.get("ImageID") for c in await self.docker.containers()}
+            removed = 0
+            for image in await self.docker.images(dangling=True):
+                image_repos = {d.split("@", 1)[0] for d in image.get("RepoDigests") or []}
+                if image["Id"] not in used and image_repos & repos:
+                    removed += await self.docker.remove_image(image["Id"])
+        except DockerError as exc:
+            log.warning("Couldn't clean up old images: %s", exc)
+            return 0
+        if removed:
+            log.info("Removed %d old app image(s)", removed)
+        return removed
+
     async def check_updates(self, client) -> dict[str, dict]:
         """For each installed app: is a newer image published for its tag than the one running?"""
         s = self.store.settings()
@@ -407,13 +445,50 @@ class AppManager:
         return results
 
     async def status(self) -> dict[str, dict]:
-        """Live container state per installed app id."""
+        """Live container state per installed app id, with why it stopped when it isn't
+        running."""
         states = {}
         for c in await self.docker.containers(label=LABEL):
             app_id = (c.get("Labels") or {}).get(LABEL)
             if app_id:
                 states[app_id] = {"state": c.get("State"), "status": c.get("Status")}
+                if c.get("State") in ("exited", "created", "dead"):
+                    info = await self.docker.inspect(self.container(app_id))
+                    state = (info or {}).get("State") or {}
+                    states[app_id]["reason"] = stop_reason(state)
+                    finished = state.get("FinishedAt") or ""
+                    states[app_id]["stopped_at"] = None if finished.startswith("0001") else finished
         return states
+
+    async def watch(self) -> list[str]:
+        """Start apps that failed to start. Docker's restart policy brings back apps that
+        crash, but not one whose start failed (e.g. the GPU driver wasn't ready yet when the
+        server booted). Apps someone stopped stay stopped. Returns the apps started."""
+        started = []
+        now = time.time()
+        for app_id in self.store.apps():
+            job = self.jobs.get(app_id)
+            if job and not job.done:
+                continue  # installing or updating
+            info = await self.docker.inspect(self.container(app_id))
+            state = (info or {}).get("State") or {}
+            if state.get("Running") or state.get("Status") == "running":
+                self.revivals.pop(app_id, None)
+                continue
+            if not info or not (state.get("Error") or state.get("Status") == "created"):
+                continue
+            attempts, next_at = self.revivals.get(app_id, (0, 0.0))
+            if now < next_at:
+                continue
+            # Back off: 1, 2, 4 ... minutes, at most 30.
+            self.revivals[app_id] = (attempts + 1, now + min(60 * 2**attempts, 1800))
+            log.warning("Starting %s, which failed to start: %s", app_id, stop_reason(state))
+            try:
+                await self.docker.start(self.container(app_id))
+                started.append(app_id)
+            except DockerError as exc:
+                log.warning("Couldn't start %s: %s", app_id, exc)
+        return started
 
     async def logs(self, app_id: str, tail: int = 200) -> str:
         self._get(app_id)
