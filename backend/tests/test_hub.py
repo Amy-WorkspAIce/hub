@@ -1,3 +1,6 @@
+import json
+import time
+
 import pytest
 from pydantic import ValidationError
 
@@ -372,3 +375,40 @@ def test_watchdog_starts_apps_that_failed_to_start(client, docker):
     assert asyncio.run(apps.watch()) == ["ai-platform"]
     assert docker.containers["amy-ai-platform"]["state"] == "running"
     assert "ai-platform" not in apps.revivals or asyncio.run(apps.watch()) == []
+
+
+def test_apps_that_serve_mcp_are_connected_to_the_ai_platform(tmp_path, client, docker, github):
+    import asyncio
+
+    (tmp_path / "apps.d").mkdir(exist_ok=True)
+    (tmp_path / "apps.d" / "docs.json").write_text(json.dumps({
+        "schema": 1, "id": "docs", "name": "Docs", "image": "ghcr.io/amy-workspaice/docs",
+        "port": 8500, "key_env": "AMY_API_KEY", "mcp": "/mcp",
+        "requires": {"ai": {"url_env": "AMY_AI_URL", "key_env": "AMY_AI_KEY"}},
+    }))  # fmt: skip
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    assert github.connector_calls == []  # nothing to connect yet
+
+    client.post("/api/apps", headers=AUTH, json={"id": "docs"})
+    assert wait_job(client, "docs")["error"] is None
+    deadline = time.time() + 5
+    while not github.connector_calls and time.time() < deadline:
+        time.sleep(0.05)
+    ai_env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
+    docs_env = dict(e.split("=", 1) for e in docker.containers["amy-docs"]["config"]["Env"])
+    method, app_id, body, auth = github.connector_calls[0]
+    assert (method, app_id, auth) == ("PUT", "docs", f"Bearer {ai_env['AMY_API_KEY']}")
+    assert body == {"name": "Docs", "url": "http://docs:8500/mcp",
+                    "api_key": docs_env["AMY_API_KEY"], "source": "hub"}  # fmt: skip
+
+    # The AI Platform doesn't answer: connecting reports it, so the hub tries again later.
+    apps = client.app.state.apps
+    github.ai_down = True
+    assert asyncio.run(apps.connect_apps()) is False
+    github.ai_down = False
+    assert asyncio.run(apps.connect_apps()) is True
+
+    client.delete("/api/apps/docs", headers=AUTH)
+    assert github.connector_calls[-1][:2] == ("DELETE", "docs")

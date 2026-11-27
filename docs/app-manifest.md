@@ -46,6 +46,7 @@ For development, drop manifests into `<hub data>/apps.d/*.json`; they show up as
 | `provides` | Services this app offers other apps. `{"ai": {"key_env": "AMY_API_KEY"}}`: the hub generates a key into `AMY_API_KEY`. |
 | `requires` | Services this app needs. The hub sets `url_env` to the provider's URL (`http://ai-platform:8484` when installed through the hub, or an external AI Platform from Settings) and `key_env` to its key. Required services must exist before install; **Update** reconnects them. |
 | `key_env` | The env var holding the app's own API key. The hub generates it at install (or on the next **Update**), the **Open** button signs the user in with it (`#amy-key=<key>` in the URL; apps should read it, store it and strip it), and **Copy API key** reveals it. |
+| `mcp` | Optional: the path where the app serves MCP (Streamable HTTP), e.g. `/mcp`. Once the app (or the AI Platform) is installed or updated, the hub registers it with the AI Platform as a connector (`PUT /api/connectors/<id>` with the app's URL and its own key), so chat can use the app's tools. It re-registers on every update check and removes it on uninstall. Turning a connector off in the AI Platform lasts. |
 | `available` | `false` lists the app as "Coming soon" (no image published yet). |
 
 Apps should serve `GET /health` and read everything from environment variables. Data written

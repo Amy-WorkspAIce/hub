@@ -84,6 +84,9 @@ class AppManifest(BaseModel):
     # The env var holding the app's own API key (for its web UI and API). The hub generates
     # it, so its Open button can sign the user in and other apps can be handed the key.
     key_env: str | None = Field(default=None, pattern=ENV_NAME)
+    # Where the app serves MCP (e.g. "/mcp"): the hub registers it with the AI Platform as a
+    # connector, so chat can use the app's tools. Calls use the app's own key (key_env).
+    mcp: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     # False while an app is listed but has no published image yet.
     available: bool = True
 

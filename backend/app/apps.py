@@ -12,6 +12,8 @@ import secrets
 import time
 from dataclasses import dataclass, field
 
+import httpx
+
 from app.config import Settings
 from app.docker import Docker, DockerError
 from app.manifest import AppManifest
@@ -79,10 +81,22 @@ class ServiceEndpoint:
 
 
 class AppManager:
-    def __init__(self, settings: Settings, docker: Docker, store: Store):
+    # Registering an app with the AI Platform right after a start: tries, and the wait between
+    # them (the AI Platform may still be starting up).
+    CONNECT_TRIES = 8
+    CONNECT_WAIT = 15.0
+
+    def __init__(
+        self,
+        settings: Settings,
+        docker: Docker,
+        store: Store,
+        http: httpx.AsyncClient | None = None,
+    ):
         self.settings = settings
         self.docker = docker
         self.store = store
+        self.http = http
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task] = set()
         # app id -> {"available": bool | None, "checked_at": float, "error": str | None}
@@ -113,6 +127,76 @@ class AppManager:
         if external and external.get("url") and external.get("key"):
             return ServiceEndpoint(url=external["url"], key=external["key"], source="external")
         return None
+
+    # ------------------------------------------------------------- connectors
+
+    def _mcp_apps(self, only: str | None = None) -> list[InstalledApp]:
+        return [
+            a
+            for a in self.store.apps().values()
+            if a.manifest.mcp and (only is None or a.id == only)
+        ]
+
+    async def connect_apps(self, only: str | None = None) -> bool:
+        """Register apps that serve MCP with the AI Platform, so chat can use their tools.
+        Turning one off in the AI Platform lasts: only its URL, name and key are sent. Returns
+        False if the AI Platform couldn't be reached."""
+        ai = self.service("ai")
+        apps = self._mcp_apps(only)
+        if ai is None or self.http is None or not apps:
+            return True
+        for app in apps:
+            key_env = app.manifest.own_key_env()
+            body = {
+                "name": app.manifest.name,
+                "url": f"http://{app.id}:{app.manifest.port}{app.manifest.mcp}",
+                "api_key": app.env.get(key_env, "") if key_env else "",
+                "source": "hub",
+            }
+            try:
+                resp = await self.http.put(
+                    f"{ai.url}/api/connectors/{app.id}",
+                    json=body,
+                    headers={"Authorization": f"Bearer {ai.key}"},
+                    timeout=30,
+                )
+            except httpx.HTTPError as exc:
+                log.info("Couldn't reach the AI Platform to connect %s: %s", app.id, exc)
+                return False
+            if resp.status_code >= 400:
+                log.warning("The AI Platform didn't take %s: %s", app.id, resp.text[:200])
+        return True
+
+    def _connect_soon(self, app: InstalledApp) -> None:
+        """After an app (re)starts: connect it, or everything if it's the AI Platform."""
+        if "ai" in app.manifest.provides:
+            only = None
+        elif app.manifest.mcp:
+            only = app.id
+        else:
+            return
+
+        async def run() -> None:
+            for attempt in range(self.CONNECT_TRIES):
+                if attempt:
+                    await asyncio.sleep(self.CONNECT_WAIT)
+                if await self.connect_apps(only):
+                    return
+
+        self._spawn(run())
+
+    async def _disconnect(self, app: InstalledApp) -> None:
+        ai = self.service("ai")
+        if not app.manifest.mcp or ai is None or self.http is None:
+            return
+        try:
+            await self.http.delete(
+                f"{ai.url}/api/connectors/{app.id}",
+                headers={"Authorization": f"Bearer {ai.key}"},
+                timeout=15,
+            )
+        except httpx.HTTPError as exc:
+            log.info("Couldn't remove %s from the AI Platform: %s", app.id, exc)
 
     # ------------------------------------------------------------- ports, gpu
 
@@ -211,6 +295,7 @@ class AppManager:
             job.phase = "Starting"
             await self.docker.start(self.container(app.id))
             job.phase = "Installed"
+            self._connect_soon(app)
         except (DockerError, AppError) as exc:
             job.error = str(exc)
             await self.docker.remove(self.container(app.id))
@@ -355,6 +440,7 @@ class AppManager:
                 self.store.save_app(app)
                 await self.docker.start(self.container(app_id))
                 job.phase = "Updated"
+                self._connect_soon(app)
                 await self.prune_images()
                 self.updates[app_id] = {
                     "available": False,
@@ -383,6 +469,7 @@ class AppManager:
                 f"{', '.join(dependents)} used {app.manifest.name} and won't work until you "
                 "install it again or connect another one in Settings."
             )
+        await self._disconnect(app)
         await self.docker.remove(self.container(app_id))
         if delete_data and app.manifest.data:
             if self.settings.apps_dir:

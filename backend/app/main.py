@@ -54,7 +54,7 @@ def create_app(
     app.state.docker = docker or Docker(settings.docker_host)
     app.state.store = Store(settings.data_dir)
     app.state.accounts = Accounts(app.state.store)
-    app.state.apps = AppManager(settings, app.state.docker, app.state.store)
+    app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
     app.state.discovery = Discovery(
         app.state.http,
         settings.github_org,
@@ -81,6 +81,7 @@ async def _check_updates_regularly(app: FastAPI) -> None:
         try:
             await app.state.apps.prune_images()  # images left by updates, including older hubs'
             await app.state.apps.check_updates(app.state.http)
+            await app.state.apps.connect_apps()  # in case the AI Platform lost track of them
         except Exception:  # noqa: BLE001 - a failed check must never stop the loop
             logging.getLogger(__name__).exception("Update check failed")
         await asyncio.sleep(app.state.settings.update_check_hours * 3600)
