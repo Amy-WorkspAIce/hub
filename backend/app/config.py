@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Passed on to apps that drop root (Unraid uses 99/100).
     puid: int | None = Field(default=None, validation_alias="PUID")
     pgid: int | None = Field(default=None, validation_alias="PGID")
+    # The host time zone (Unraid passes TZ to containers). Apps get it too, so "today" and
+    # reminders match the user's clock.
+    tz: str | None = Field(default=None, validation_alias="TZ")
 
 
 @lru_cache

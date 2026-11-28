@@ -342,6 +342,12 @@ class AppManager:
             await self.docker.create(name, self.container_config(app, None))
             job.warning = f"No usable GPU found ({exc}); installed without GPU access."
 
+    def _env(self, app: InstalledApp) -> dict[str, str]:
+        """The app's environment, plus the hub's time zone unless the app sets its own."""
+        if self.settings.tz and "TZ" not in app.env:
+            return {"TZ": self.settings.tz, **app.env}
+        return app.env
+
     def container_config(self, app: InstalledApp, gpu_mode: str | None) -> dict:
         m = app.manifest
         variant = m.variant(app.variant)
@@ -367,7 +373,7 @@ class AppManager:
             host["DeviceRequests"] = [{"Driver": "", "Count": -1, "Capabilities": [["gpu"]]}]
         return {
             "Image": f"{m.image}:{variant.tag}",
-            "Env": [f"{k}={v}" for k, v in sorted(app.env.items())],
+            "Env": [f"{k}={v}" for k, v in sorted(self._env(app).items())],
             "ExposedPorts": {p: {} for p in bindings},
             "Labels": {
                 LABEL: app.id,

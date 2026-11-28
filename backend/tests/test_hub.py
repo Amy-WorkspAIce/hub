@@ -177,6 +177,13 @@ def test_apps_dir_uses_bind_mounts(make_client, docker):
         assert "was kept" in notes[0] and not docker.volumes_removed
 
 
+def test_apps_get_the_hub_time_zone(make_client, docker):
+    with make_client(tz="Europe/Amsterdam") as client:
+        client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+        wait_job(client, "ai-platform")
+        assert "TZ=Europe/Amsterdam" in docker.containers["amy-ai-platform"]["config"]["Env"]
+
+
 def test_failed_pull_reports_and_cleans_up(client, docker):
     docker.pull_error = "denied: requested access to the resource is denied"
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})

@@ -76,6 +76,7 @@ yet); per-person access inside apps comes with suite-wide sign-in.
 | `AMY_UPDATE_CHECK_HOURS` | `6` | How often to check for app updates; `0` turns automatic checks off. |
 | `AMY_NETWORK` | `amy-suite` | Docker network the apps share. |
 | `PUID` / `PGID` | | Passed to apps that drop root (Unraid: 99/100). |
+| `TZ` | | Your time zone (Unraid sets it). Passed to every app, so due dates and reminders follow your clock. |
 
 ## Development
 
