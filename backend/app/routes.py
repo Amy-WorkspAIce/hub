@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from app import __version__
 from app.apps import AppError, AppManager, Job
-from app.auth import current_user, require_admin
+from app.auth import API_USER, User, current_user, require_admin
 from app.catalog import Catalog, Discovery, GitHubError, token_info
 from app.docker import DockerError
 from app.store import InstalledApp, Store
@@ -138,6 +138,8 @@ def _public_app(
         "gpu": app.gpu,
         "provides": list(m.provides),
         "has_key": bool(m.own_key_env() and app.env.get(m.own_key_env() or "")),
+        # Open signs people in with their own account (else it hands over the app's key).
+        "accounts": bool(m.identity_env and app.env.get(m.identity_env)),
         "requires": list(m.requires),
         "settings": {
             k: ("••••••" if k in secret_names else v)
@@ -245,10 +247,29 @@ async def uninstall(request: Request, app_id: str, delete_data: bool = False) ->
 
 
 @router.get("/apps/{app_id}/credentials")
-async def credentials(request: Request, app_id: str) -> dict:
-    """The app's API key (the hub generated it), so Open can sign the user in."""
+async def credentials(request: Request, app_id: str, user: User = Depends(current_user)) -> dict:
+    """The app's API key (the hub generated it): for scripts, and Open in older apps. Apps that
+    sign people in with their hub account keep their key to admins."""
+    manager = _manager(request)
     try:
-        return _manager(request).credentials(app_id)
+        if not user.is_admin and manager.uses_identity(app_id):
+            raise HTTPException(403, "Only admins can copy this app's key; Open signs you in.")
+        return manager.credentials(app_id)
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/apps/{app_id}/sign-in")
+async def sign_in(request: Request, app_id: str, user: User = Depends(current_user)) -> dict:
+    """What Open passes to the app: a short-lived token naming you (apps with accounts), or
+    the app's key (older apps)."""
+    manager = _manager(request)
+    try:
+        if user.id == API_USER.id and manager.uses_identity(app_id):
+            raise HTTPException(
+                400, "The API key isn't an account: sign in to the hub to open apps."
+            )
+        return manager.sign_in(app_id, user.id, user.username, user.role)
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
 

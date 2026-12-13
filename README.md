@@ -61,8 +61,11 @@ admins and members who open an app. Passwords are scrypt-hashed; sessions are Ht
 cookies (stored hashed), cookie-signed changes need a custom header (no cross-site requests),
 and failed sign-ins are rate limited. The API key remains for scripts (bearer token, admin).
 
-Members who open an app currently get that app's full access (apps don't know hub users
-yet); per-person access inside apps comes with suite-wide sign-in.
+Apps that take hub accounts (their manifest has `identity_env`, e.g. Tasks v0.4) get a secret
+from the hub; **Open** passes them a two-minute, single-use token naming you, signed with it, so
+each person sees only their own and shared things there and the app's key stays with admins.
+Older apps still get their key on Open (members then have that app's full access). See
+`backend/app/identity.py` for the token format.
 
 ## Configuration
 

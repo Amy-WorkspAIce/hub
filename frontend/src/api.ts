@@ -69,6 +69,8 @@ export class Api {
   uninstall = (id: string, deleteData: boolean) =>
     this.request<{ notes: string[] }>(`/api/apps/${id}?delete_data=${deleteData}`, { method: "DELETE" });
   credentials = (id: string) => this.request<{ key: string; port: number }>(`/api/apps/${id}/credentials`);
+  /** What Open passes to an app: a one-time token naming you (apps with accounts) or its key. */
+  signIn = (id: string) => this.request<{ identity?: string; key?: string; port: number }>(`/api/apps/${id}/sign-in`);
   checkUpdates = () => this.request<{ updates: Record<string, { available: boolean | null; error: string | null }> }>("/api/apps/check-updates", { method: "POST" });
   logs = (id: string) => this.request<{ logs: string }>(`/api/apps/${id}/logs?tail=300`);
   settings = () => this.request<HubSettings>("/api/settings");
@@ -135,6 +137,7 @@ export type InstalledApp = {
   provides: string[];
   requires: string[];
   has_key: boolean;
+  accounts?: boolean; // Open signs you in with your own account
   settings: Record<string, string>;
   state: string;
   status: string;

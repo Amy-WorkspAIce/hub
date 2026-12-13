@@ -292,8 +292,8 @@ function InstalledCard({
     // Open the tab now (a popup opened after an await gets blocked), then sign in.
     const tab = window.open("about:blank", "_blank");
     try {
-      const { key } = await api.credentials(app.id);
-      const target = `${base}/#amy-key=${encodeURIComponent(key)}`;
+      const { identity, key } = await api.signIn(app.id);
+      const target = identity ? `${base}/#amy-id=${encodeURIComponent(identity)}` : `${base}/#amy-key=${encodeURIComponent(key ?? "")}`;
       if (tab) tab.location.href = target;
       else window.location.href = target;
     } catch (e) {
@@ -375,7 +375,7 @@ function InstalledCard({
         <button className="link" onClick={onLogs}>
           <Icon name="logs" size={14} /> Logs
         </button>
-        {app.has_key && (
+        {app.has_key && (admin || !app.accounts) && (
           <button
             className="link"
             title="Copy this app's API key (for other tools and scripts)"

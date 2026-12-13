@@ -16,6 +16,7 @@ import httpx
 
 from app.config import Settings
 from app.docker import Docker, DockerError
+from app.identity import sign_in_token
 from app.manifest import AppManifest
 from app.registry import RegistryError, remote_digest
 from app.store import InstalledApp, Store
@@ -597,6 +598,22 @@ class AppManager:
                 f"{app.manifest.name} doesn't use a hub-managed key. Update it, or see its logs."
             )
         return {"key": key, "port": app.host_port}
+
+    def uses_identity(self, app_id: str) -> bool:
+        app = self._get(app_id)
+        name = app.manifest.identity_env
+        return bool(name and app.env.get(name))
+
+    def sign_in(self, app_id: str, user_id: str, username: str, role: str) -> dict:
+        """What Open passes to the app: a sign-in token for apps that take hub accounts,
+        else the app's key (older apps)."""
+        app = self._get(app_id)
+        name = app.manifest.identity_env
+        secret = app.env.get(name) if name else None
+        if secret:
+            token = sign_in_token(secret, app.id, user_id, username, role)
+            return {"identity": token, "port": app.host_port}
+        return self.credentials(app_id)
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

@@ -143,3 +143,55 @@ def test_change_own_password_ends_other_sessions(client, make_client):
         assert ok.status_code == 200
         assert client.get("/api/apps").status_code == 200  # this browser stays signed in
         assert other.get("/api/apps").status_code == 401  # the other one is signed out
+
+
+def test_open_signs_members_in_with_their_account(client, docker, github):
+    """Apps with identity_env get a secret; Open hands them a signed token naming the person,
+    and members no longer get those apps' keys."""
+    import base64
+    import hashlib
+    import hmac
+    import json
+    import time
+
+    from tests.fakes import TAVERN_MANIFEST, FakeGitHub
+
+    setup_admin(client)
+    client.post("/api/users", headers=H,
+                json={"username": "sam", "password": "member pass", "role": "member"})  # fmt: skip
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    github.manifests["Amy-WorkspAIce/tavern"] = {
+        **TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}  # fmt: skip
+    client.get("/api/catalog?refresh=true", headers=AUTH)
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    wait_job(client, "tavern")
+    env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    secret = env["AMY_HUB_SECRET"]
+    assert secret and secret != env["AMY_API_KEY"]
+
+    client.post("/api/auth/logout")
+    client.post("/api/auth/login", json={"username": "sam", "password": "member pass"})
+    apps = {a["id"]: a for a in client.get("/api/apps").json()["apps"]}
+    assert (
+        apps["tavern"]["accounts"] is True
+        and apps["tavern"]["settings"]["AMY_HUB_SECRET"] == "••••••"
+    )
+    out = client.get("/api/apps/tavern/sign-in").json()
+    assert "key" not in out
+    payload, sig = out["identity"].split(".")
+    want = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest()
+    assert base64.urlsafe_b64decode(sig + "=" * (-len(sig) % 4)) == want
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert claims["aud"] == "tavern" and claims["name"] == "sam" and claims["role"] == "member"
+    assert 0 < claims["exp"] - time.time() <= 120
+    assert client.get("/api/apps/tavern/credentials").status_code == 403
+    # Older apps still open with their key.
+    assert client.get("/api/apps/ai-platform/sign-in").json()["key"].startswith("amy-")
+    # The hub's API key isn't a person.
+    client.post("/api/auth/logout")
+    assert client.get("/api/apps/tavern/sign-in", headers=AUTH).status_code == 400
+    assert (
+        client.get("/api/apps/tavern/credentials", headers=AUTH).json()["key"] == env["AMY_API_KEY"]
+    )

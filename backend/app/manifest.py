@@ -87,6 +87,10 @@ class AppManifest(BaseModel):
     # Where the app serves MCP (e.g. "/mcp"): the hub registers it with the AI Platform as a
     # connector, so chat can use the app's tools. Calls use the app's own key (key_env).
     mcp: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+    # The env var for a secret the hub generates to sign "who is opening this" tokens: Open
+    # then signs people in to the app with their own hub account (see app.identity) instead
+    # of handing them the app's key.
+    identity_env: str | None = Field(default=None, pattern=ENV_NAME)
     # False while an app is listed but has no published image yet.
     available: bool = True
 
@@ -108,8 +112,10 @@ class AppManifest(BaseModel):
         return next((p.key_env for p in self.provides.values()), None)
 
     def generated_keys(self) -> set[str]:
-        return {p.key_env for p in self.provides.values()} | (
-            {self.key_env} if self.key_env else set()
+        return (
+            {p.key_env for p in self.provides.values()}
+            | ({self.key_env} if self.key_env else set())
+            | ({self.identity_env} if self.identity_env else set())
         )
 
     def variant(self, variant_id: str | None) -> Variant:
