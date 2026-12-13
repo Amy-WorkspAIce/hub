@@ -6,9 +6,8 @@ The one container you install. The hub finds the Amy-WorkspAIce apps, installs t
 pick as their own containers, connects them to each other, and keeps them updated.
 
 - **App catalog from GitHub.** Apps are repos in the `Amy-WorkspAIce` org tagged
-  `amy-workspaice-app` with an [`amy-app.json` manifest](docs/app-manifest.md). Public apps
-  (the AI Platform) need no setup; add a GitHub token in Settings and the private apps your
-  account can access (e.g. Tavern) appear too.
+  `amy-workspaice-app` with an [`amy-app.json` manifest](docs/app-manifest.md). No setup
+  needed; a GitHub token in Settings only raises rate limits or adds private apps of your own.
 - **One-click installs** with versions (AI Platform with GPU or slim), settings, a free port,
   persistent data, and the NVIDIA GPU passed through when the app needs it.
 - **Automatic wiring.** Installing the AI Platform generates its API key; apps that need AI get
@@ -18,12 +17,14 @@ pick as their own containers, connects them to each other, and keeps them update
   **admins** (manage apps, settings, users) or **members** (see and open apps).
 - **Update alerts:** the hub checks GitHub's registry for newer images of each installed app
   (on start, every 6 hours, or on demand) and badges the ones with an update.
-- **Manage everything:** open (signs you in with the key the hub generated), copy an app's API
+- **Sign in once:** Open signs you in to apps with your own hub account (apps that support it,
+  like Tasks), so each person sees their own things; older apps get the key the hub generated.
+- **Manage everything:** open, copy an app's API
   key, start/stop, restart, update (data and settings are kept), logs, uninstall (keep or
   delete data).
 
-> **Status: early development (v0.1).** Apps today: AI Platform. Tavern is listed as coming
-> soon.
+> **Status: early development (v0.6).** Apps: AI Platform, Docs, Sheets, Slides, Tasks and
+> Tavern.
 
 ## Install
 
