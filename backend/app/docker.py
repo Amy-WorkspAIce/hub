@@ -194,6 +194,16 @@ class Docker:
             return
         await self._request("POST", "/networks/create", json={"Name": name, "Driver": "bridge"})
 
+    async def join_network(self, network: str, container: str) -> bool:
+        """Connect a container to a network. False if it was already on it (or doesn't exist)."""
+        info = await self.inspect(container)
+        if info is None:
+            return False
+        if network in ((info.get("NetworkSettings") or {}).get("Networks") or {}):
+            return False
+        await self._request("POST", f"/networks/{network}/connect", json={"Container": info["Id"]})
+        return True
+
     async def remove_volume(self, name: str) -> None:
         try:
             await self._request("DELETE", f"/volumes/{name}")

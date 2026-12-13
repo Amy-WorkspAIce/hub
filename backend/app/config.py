@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     # The Docker network the suite's containers share, and their name prefix.
     network: str = "amy-suite"
     container_prefix: str = "amy-"
+    # The hub's own container, which joins the suite network so it can reach the apps (e.g.
+    # to connect them to the AI Platform). Empty: found from the hostname, else "amy-hub".
+    hub_container: str = ""
 
     # Host directory for app data, e.g. /mnt/user/appdata/amy on Unraid: each app gets
     # <apps_dir>/<app id>. Empty: Docker named volumes (amy-<app id>-data).

@@ -86,7 +86,8 @@ The web page is built on the hub's HTTP API, open to scripts with the hub API ke
 | `AMY_GITHUB_ORG` / `AMY_APP_TOPIC` | `Amy-WorkspAIce` / `amy-workspaice-app` | Where apps are discovered. |
 | `AMY_DOCKER_HOST` | `unix:///var/run/docker.sock` | Or `tcp://host:2375`. |
 | `AMY_UPDATE_CHECK_HOURS` | `6` | How often to check for app updates; `0` turns automatic checks off. |
-| `AMY_NETWORK` | `amy-suite` | Docker network the apps share. |
+| `AMY_NETWORK` | `amy-suite` | Docker network the apps share. The hub joins it at start so it can reach them. |
+| `AMY_HUB_CONTAINER` | (hostname, else `amy-hub`) | The hub's own container, for joining that network. |
 | `PUID` / `PGID` | | Passed to apps that drop root (Unraid: 99/100). |
 | `TZ` | | Your time zone (Unraid sets it). Passed to every app, so due dates and reminders follow your clock. |
 

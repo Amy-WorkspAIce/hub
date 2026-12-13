@@ -492,3 +492,15 @@ def test_update_all_updates_one_app_at_a_time(client, docker):
     assert apps.jobs["ai-platform"].error is None
     assert len(docker.pulls) == pulls + 1
     assert client.post("/api/apps/update-all", headers=AUTH).json()["queued"] == []
+
+
+def test_hub_joins_the_suite_network_once(make_client, docker):
+    import asyncio
+
+    docker.containers["amy-hub"] = {"config": {}, "state": "running"}
+    client = make_client(hub_container="amy-hub")
+    apps = client.app.state.apps
+    assert asyncio.run(apps.join_suite_network()) is True
+    assert "amy-suite" in docker.containers["amy-hub"]["networks"]
+    assert "amy-suite" in docker.networks
+    assert asyncio.run(apps.join_suite_network()) is False  # already on it

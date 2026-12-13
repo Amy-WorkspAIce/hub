@@ -38,8 +38,9 @@ def create_app(
             else None
         )
         watcher = asyncio.create_task(_watch_apps(app))
+        joiner = asyncio.create_task(_join_network(app))
         yield
-        for task in (checker, watcher):
+        for task in (checker, watcher, joiner):
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -72,6 +73,15 @@ def create_app(
     app.include_router(auth_routes.users)
     _mount_frontend(app, settings)
     return app
+
+
+async def _join_network(app: FastAPI) -> None:
+    """Join the suite network, then connect the apps to the AI Platform (which needs it)."""
+    try:
+        if await app.state.apps.join_suite_network():
+            await app.state.apps.connect_apps()
+    except Exception:  # noqa: BLE001 - the hub still works without it, just can't connect apps
+        logging.getLogger(__name__).exception("Couldn't join the suite network")
 
 
 async def _check_updates_regularly(app: FastAPI) -> None:

@@ -76,6 +76,14 @@ class FakeDocker:
             return httpx.Response(200, text="\n".join(json.dumps(x) for x in lines) + "\n")
         if path == "/networks":
             return httpx.Response(200, json=[{"Name": n} for n in self.networks])
+        if path.startswith("/networks/") and path.endswith("/connect"):
+            net = path.split("/")[2]
+            cid = json.loads(request.content)["Container"]
+            c = self.containers.get(cid)
+            if c is None:
+                return httpx.Response(404, json={"message": "No such container"})
+            c.setdefault("networks", set()).add(net)
+            return httpx.Response(200)
         if path == "/networks/create":
             self.networks.add(json.loads(request.content)["Name"])
             return httpx.Response(201, json={"Id": "net"})
@@ -135,7 +143,9 @@ class FakeDocker:
             elif action == "json":
                 state = {"Status": c["state"], "Running": c["state"] == "running",
                          "Error": c.get("error", ""), "ExitCode": 0, "OOMKilled": False}  # fmt: skip
-                return httpx.Response(200, json={"Name": name, "State": state})
+                nets = {n: {} for n in c.get("networks", ())}
+                return httpx.Response(200, json={"Id": name, "Name": name, "State": state,
+                                                 "NetworkSettings": {"Networks": nets}})  # fmt: skip
             return httpx.Response(204)
         if path == "/images/json":
             return httpx.Response(200, json=self.dangling)

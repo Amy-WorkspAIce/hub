@@ -9,8 +9,10 @@ gets the provider's URL and key in its environment. Nothing to copy between apps
 import asyncio
 import logging
 import secrets
+import socket
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 
@@ -157,6 +159,27 @@ class AppManager:
 
     # ------------------------------------------------------------- connectors
 
+    async def join_suite_network(self) -> bool:
+        """Put the hub's own container on the suite network, so it can reach apps by name
+        (http://ai-platform:8484). Templates start the hub on the default bridge network.
+        True if it joined now; False if it already was on it or isn't running in Docker."""
+        if not Path("/.dockerenv").exists() and not self.settings.hub_container:
+            return False
+        await self.docker.ensure_network(self.settings.network)
+        names = [self.settings.hub_container] if self.settings.hub_container else []
+        names += [socket.gethostname(), "amy-hub"]
+        for name in names:
+            if name and await self.docker.inspect(name) is not None:
+                joined = await self.docker.join_network(self.settings.network, name)
+                if joined:
+                    log.info("Joined the %s network to reach the apps", self.settings.network)
+                return joined
+        log.warning(
+            "Couldn't find the hub's own container to join %s; set AMY_HUB_CONTAINER",
+            self.settings.network,
+        )
+        return False
+
     def _mcp_apps(self, only: str | None = None) -> list[InstalledApp]:
         return [
             a
@@ -188,7 +211,7 @@ class AppManager:
                     timeout=30,
                 )
             except httpx.HTTPError as exc:
-                log.info("Couldn't reach the AI Platform to connect %s: %s", app.id, exc)
+                log.warning("Couldn't reach the AI Platform to connect %s: %s", app.id, exc)
                 return False
             if resp.status_code >= 400:
                 log.warning("The AI Platform didn't take %s: %s", app.id, resp.text[:200])
