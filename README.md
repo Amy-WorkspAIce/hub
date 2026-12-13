@@ -28,7 +28,7 @@ pick as their own containers, connects them to each other, and keeps them update
   key, start/stop, restart, update (data and settings are kept), logs, uninstall (keep or
   delete data).
 
-> **Status: early development (v0.7).** Apps: AI Platform, Docs, Sheets, Slides, Tasks and
+> **Status: early development (v0.8).** Apps: AI Platform, Docs, Sheets, Slides, Tasks and
 > Tavern.
 
 ## Install
@@ -69,6 +69,15 @@ from the hub; **Open** passes them a two-minute, single-use token naming you, si
 each person sees only their own and shared things there and the app's key stays with admins.
 Older apps still get their key on Open (members then have that app's full access). See
 `backend/app/identity.py` for the token format.
+
+## Service accounts
+
+**Service accounts** (admins) are for bots, AI agents and scripts: a name, one `amy_...` key,
+and the apps it may use (Tasks from v0.7). The hub sends each app the name and a hash of the
+key, never the key, so what the account does is credited to it; what it can touch inside an
+app (Tasks: which projects) is set per app. Rotate or revoke from one page. With **requests**
+turned on, an agent can ask for an account itself: it makes its own key and sends it once, the
+hub stores only the hash, and the key starts working when an admin approves.
 
 ## API
 

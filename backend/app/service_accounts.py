@@ -1,0 +1,479 @@
+"""Service accounts: named accounts for bots, agents and scripts, managed in one place.
+
+A service account has one key (``amy_...``) and a list of apps it may use. The hub stores
+only the key's SHA-256 hash and pushes the account to each app that takes service accounts
+(manifest ``service_accounts``): ``PUT <app><path>/<account id>`` with its name, the key hash
+and optional grants for that app (Tasks: ``{"projects": ["AMY"], "role": "editor"}``). The app
+then accepts the key and credits what the account does to its name. What exactly it may
+touch inside an app (which projects, which documents) stays the app's business.
+
+**Requests** (off by default, Settings): a bot can ask for an account itself. It makes its
+own key, sends it once with the name and apps it wants, and polls ``GET
+/api/service-accounts/me`` with that key as its bearer token. The hub keeps only the hash, so
+the key never appears on the admin page and there is nothing to collect: once an admin
+approves, the key it already has starts working.
+"""
+
+import asyncio
+import hashlib
+import logging
+import re
+import secrets
+import time
+import uuid
+
+import httpx
+
+from app.apps import AppManager
+from app.store import InstalledApp, Store
+
+log = logging.getLogger(__name__)
+
+FILE = "service-accounts.json"
+KEY_PREFIX = "amy_"
+# Keys made by requesters must be at least this long (amy_ + 32 random url-safe characters).
+MIN_KEY = len(KEY_PREFIX) + 32
+KEY = re.compile(r"^amy_[A-Za-z0-9_-]+$")
+NAME = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
+RESERVED = {"me", "you", "everyone", "all", "admin", "hub", "api", "amy"}
+MAX_PENDING = 20
+REQUEST_DAYS = 14
+# Requests per client address per window.
+MAX_REQUESTS = 5
+REQUEST_WINDOW = 600
+
+
+class ServiceAccountError(ValueError):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def key_hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def new_key() -> str:
+    return KEY_PREFIX + secrets.token_urlsafe(32)
+
+
+class ServiceAccounts:
+    def __init__(self, store: Store, apps: AppManager):
+        self.store = store
+        self.apps = apps
+        self._recent: dict[str, list[float]] = {}
+        apps.started_hooks.append(self.sync_app)
+
+    # ------------------------------------------------------------- reading
+
+    def _data(self) -> dict:
+        data = self.store.read(FILE)
+        data.setdefault("accounts", {})
+        data.setdefault("requests", {})
+        return data
+
+    def requests_enabled(self) -> bool:
+        return bool(self.store.settings().get("service_account_requests"))
+
+    def set_requests_enabled(self, enabled: bool) -> None:
+        self.store.update_settings(service_account_requests=enabled or None)
+
+    def supported_apps(self) -> dict[str, InstalledApp]:
+        return {i: a for i, a in self.store.apps().items() if a.manifest.service_accounts}
+
+    def _app_view(self, app_ids) -> list[dict]:
+        installed = self.store.apps()
+        out = []
+        for app_id in app_ids:
+            app = installed.get(app_id)
+            out.append(
+                {
+                    "id": app_id,
+                    "name": app.manifest.name if app else app_id,
+                    "port": app.host_port if app else None,
+                    "installed": app is not None,
+                    "supported": bool(app and app.manifest.service_accounts),
+                }
+            )
+        return out
+
+    def _public_account(self, a: dict) -> dict:
+        out = {k: v for k, v in a.items() if k != "key_hash"}
+        out["apps"] = [
+            v | {"grants": a["apps"].get(v["id"]) or {}, "sync": a.get("sync", {}).get(v["id"])}
+            for v in self._app_view(a["apps"])
+        ]
+        return out
+
+    def _public_request(self, r: dict) -> dict:
+        out = {k: v for k, v in r.items() if k != "key_hash"}
+        out["apps"] = [
+            v | {"grants": r["apps"].get(v["id"]) or {}} for v in self._app_view(r["apps"])
+        ]
+        return out
+
+    def list(self) -> dict:
+        data = self._data()
+        now = time.time()
+        accounts = sorted(data["accounts"].values(), key=lambda a: a["name"].lower())
+        requests = sorted(
+            (
+                r
+                for r in data["requests"].values()
+                if r["status"] == "pending" or now - (r.get("decided_at") or 0) < 7 * 86400
+            ),
+            key=lambda r: -r["created_at"],
+        )
+        return {
+            "accounts": [self._public_account(a) for a in accounts],
+            "requests": [self._public_request(r) for r in requests],
+            "apps": self._app_view(self.supported_apps()),
+            "requests_enabled": self.requests_enabled(),
+        }
+
+    def _account(self, account_id: str) -> dict:
+        a = self._data()["accounts"].get(account_id)
+        if a is None:
+            raise ServiceAccountError("No such service account.", 404)
+        return a
+
+    # ------------------------------------------------------------- checks
+
+    def _check_name(self, name: str, data: dict, ignore_request: str | None = None) -> str:
+        name = (name or "").strip().lstrip("@")
+        if not NAME.match(name) or name.lower() in RESERVED:
+            raise ServiceAccountError(
+                "Name it with 2 to 32 letters, digits, dots, dashes or underscores "
+                "(not a reserved word such as me, admin or amy)."
+            )
+        lower = name.lower()
+        if any(a["name"].lower() == lower for a in data["accounts"].values()):
+            raise ServiceAccountError(f"There is already a service account called {name}.", 409)
+        if any(
+            r["name"].lower() == lower and r["status"] == "pending" and r["id"] != ignore_request
+            for r in data["requests"].values()
+        ):
+            raise ServiceAccountError(f"{name} has already been requested.", 409)
+        users = self.store.read("users.json").values()
+        if any(u["username"].lower() == lower for u in users):
+            raise ServiceAccountError(f"{name} is a person's account here; pick another name.", 409)
+        return name
+
+    def _check_apps(self, apps: dict[str, dict]) -> dict[str, dict]:
+        supported = self.supported_apps()
+        unknown = [a for a in apps if a not in supported]
+        if unknown:
+            raise ServiceAccountError(
+                "These apps don't take service accounts (or aren't installed): "
+                + ", ".join(unknown)
+            )
+        return {a: dict(g or {}) for a, g in apps.items()}
+
+    @staticmethod
+    def _key_in_use(data: dict, h: str) -> bool:
+        return any(a["key_hash"] == h for a in data["accounts"].values()) or any(
+            r["key_hash"] == h and r["status"] != "denied" for r in data["requests"].values()
+        )
+
+    # ------------------------------------------------------------- admin
+
+    async def create(
+        self, name: str, description: str, apps: dict[str, dict], by: str
+    ) -> tuple[str, dict]:
+        """A new account. Returns (its key, shown once; the account)."""
+        key = new_key()
+        account = self._add_account(name, description, apps, key_hash(key), by, "admin")
+        await self.sync(account["id"])
+        return key, self._public_account(self._account(account["id"]))
+
+    def _add_account(
+        self,
+        name: str,
+        description: str,
+        apps: dict,
+        h: str,
+        by: str,
+        source: str,
+        request_id: str | None = None,
+    ) -> dict:
+        apps = self._check_apps(apps)
+        result: dict = {}
+
+        def apply(data: dict) -> None:
+            data.setdefault("accounts", {})
+            data.setdefault("requests", {})
+            clean = self._check_name(name, data, ignore_request=request_id)
+            account_id = uuid.uuid4().hex[:12]
+            result["account"] = data["accounts"][account_id] = {
+                "id": account_id,
+                "name": clean,
+                "description": (description or "").strip()[:300],
+                "apps": apps,
+                "key_hash": h,
+                "created_by": by,
+                "created_at": time.time(),
+                "source": source,
+                "sync": {},
+            }
+
+        self.store.update(FILE, apply)
+        return result["account"]
+
+    async def update(
+        self, account_id: str, description: str | None, apps: dict[str, dict] | None
+    ) -> dict:
+        before = self._account(account_id)
+        removed: list[str] = []
+        if apps is not None:
+            apps = self._check_apps(apps)
+            removed = [a for a in before["apps"] if a not in apps]
+
+        def apply(data: dict) -> None:
+            a = data["accounts"][account_id]
+            if description is not None:
+                a["description"] = description.strip()[:300]
+            if apps is not None:
+                a["apps"] = apps
+                for gone in removed:
+                    a.get("sync", {}).pop(gone, None)
+
+        self.store.update(FILE, apply)
+        for app_id in removed:
+            await self._remove_from(app_id, account_id)
+        await self.sync(account_id)
+        return self._public_account(self._account(account_id))
+
+    async def rotate(self, account_id: str) -> str:
+        """A new key for the account; the old one stops working once each app has the new one."""
+        self._account(account_id)
+        key = new_key()
+
+        def apply(data: dict) -> None:
+            data["accounts"][account_id]["key_hash"] = key_hash(key)
+
+        self.store.update(FILE, apply)
+        await self.sync(account_id)
+        return key
+
+    async def delete(self, account_id: str) -> None:
+        account = self._account(account_id)
+        for app_id in account["apps"]:
+            await self._remove_from(app_id, account_id)
+        self.store.update(FILE, lambda d: d.get("accounts", {}).pop(account_id, None))
+
+    # ------------------------------------------------------------- requests
+
+    def request(
+        self, name: str, description: str, apps: dict[str, dict], key: str, client: str
+    ) -> dict:
+        if not self.requests_enabled():
+            raise ServiceAccountError(
+                "This hub doesn't take service account requests. An admin can turn them on in "
+                "Settings, or create the account for you.",
+                403,
+            )
+        now = time.time()
+        recent = [t for t in self._recent.get(client, []) if now - t < REQUEST_WINDOW]
+        if len(recent) >= MAX_REQUESTS:
+            raise ServiceAccountError("Too many requests; try again in a few minutes.", 429)
+        self._recent[client] = [*recent, now]
+        if not KEY.match(key or "") or len(key) < MIN_KEY:
+            raise ServiceAccountError(
+                f"Make the key yourself: '{KEY_PREFIX}' then at least 32 random URL-safe "
+                "characters (e.g. secrets.token_urlsafe(32)). Keep it: the hub only stores "
+                "its hash."
+            )
+        apps = self._check_apps(apps)
+        h = key_hash(key)
+        result: dict = {}
+
+        def apply(data: dict) -> None:
+            data.setdefault("accounts", {})
+            data.setdefault("requests", {})
+            for rid in [
+                rid
+                for rid, r in data["requests"].items()
+                if r["status"] == "pending" and now - r["created_at"] > REQUEST_DAYS * 86400
+            ]:
+                data["requests"][rid].update(status="expired", decided_at=now)
+            if sum(r["status"] == "pending" for r in data["requests"].values()) >= MAX_PENDING:
+                raise ServiceAccountError("Too many requests are waiting for an admin.", 429)
+            if self._key_in_use(data, h):
+                raise ServiceAccountError("That key is already in use; make a new one.", 409)
+            clean = self._check_name(name, data)
+            rid = uuid.uuid4().hex[:12]
+            result["r"] = data["requests"][rid] = {
+                "id": rid,
+                "name": clean,
+                "description": (description or "").strip()[:300],
+                "apps": apps,
+                "key_hash": h,
+                "client": client,
+                "created_at": now,
+                "status": "pending",
+                "decided_by": None,
+                "decided_at": None,
+                "account_id": None,
+            }
+
+        self.store.update(FILE, apply)
+        return self._public_request(result["r"])
+
+    def _pending(self, request_id: str) -> dict:
+        r = self._data()["requests"].get(request_id)
+        if r is None:
+            raise ServiceAccountError("No such request.", 404)
+        if r["status"] != "pending":
+            raise ServiceAccountError(f"That request was already {r['status']}.", 409)
+        return r
+
+    async def approve(self, request_id: str, by: str, apps: dict[str, dict] | None = None) -> dict:
+        """Create the account the request asked for (with ``apps`` instead, if given)."""
+        r = self._pending(request_id)
+        account = self._add_account(
+            r["name"],
+            r["description"],
+            r["apps"] if apps is None else apps,
+            r["key_hash"],
+            by,
+            "request",
+            request_id=request_id,
+        )
+
+        def apply(data: dict) -> None:
+            data["requests"][request_id].update(
+                status="approved", decided_by=by, decided_at=time.time(), account_id=account["id"]
+            )
+
+        self.store.update(FILE, apply)
+        await self.sync(account["id"])
+        return self._public_account(self._account(account["id"]))
+
+    def deny(self, request_id: str, by: str) -> dict:
+        self._pending(request_id)
+
+        def apply(data: dict) -> None:
+            data["requests"][request_id].update(
+                status="denied", decided_by=by, decided_at=time.time()
+            )
+
+        data = self.store.update(FILE, apply)
+        return self._public_request(data["requests"][request_id])
+
+    def me(self, key: str) -> dict | None:
+        """What a key is: an account (with its apps), a request (and its status), or None."""
+        if not key.startswith(KEY_PREFIX):
+            return None
+        h = key_hash(key)
+        data = self._data()
+        account = next((a for a in data["accounts"].values() if a["key_hash"] == h), None)
+        if account:
+            view = self._public_account(account)
+            return {
+                "status": "active",
+                "name": view["name"],
+                "description": view["description"],
+                "apps": [
+                    {k: v for k, v in a.items() if k in ("id", "name", "port", "grants", "sync")}
+                    for a in view["apps"]
+                ],
+            }
+        mine = [r for r in data["requests"].values() if r["key_hash"] == h]
+        if not mine:
+            return None
+        r = max(mine, key=lambda x: x["created_at"])
+        if r["status"] == "approved":  # approved, then the account was revoked
+            return None
+        return {"status": r["status"], "name": r["name"], "requested_at": r["created_at"]}
+
+    # ------------------------------------------------------------- pushing to apps
+
+    def _target(self, app_id: str) -> tuple[InstalledApp, str, str] | None:
+        app = self.store.get_app(app_id)
+        if app is None or not app.manifest.service_accounts:
+            return None
+        key_env = app.manifest.own_key_env()
+        key = app.env.get(key_env, "") if key_env else ""
+        base = f"http://{app.id}:{app.manifest.port}{app.manifest.service_accounts}"
+        return app, base, key
+
+    async def _push(self, app_id: str, account: dict) -> dict:
+        target = self._target(app_id)
+        if target is None:
+            why = "Not installed, or doesn't take service accounts"
+            return {"ok": False, "error": why, "at": time.time()}
+        _, base, key = target
+        body = {
+            "name": account["name"],
+            "key_hash": account["key_hash"],
+            "grants": account["apps"].get(app_id) or {},
+        }
+        try:
+            resp = await self.apps.http.put(
+                f"{base}/{account['id']}",
+                json=body,
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=20,
+            )
+        except httpx.HTTPError as exc:
+            return {"ok": False, "error": f"Couldn't reach the app: {exc}", "at": time.time()}
+        if resp.status_code >= 400:
+            detail = resp.text[:200]
+            try:
+                detail = resp.json().get("detail", detail)
+            except ValueError:
+                pass
+            return {"ok": False, "error": f"{resp.status_code}: {detail}", "at": time.time()}
+        info = {}
+        try:
+            info = resp.json()
+        except ValueError:
+            pass
+        return {"ok": True, "error": None, "at": time.time(), "notes": info.get("notes") or []}
+
+    async def _remove_from(self, app_id: str, account_id: str) -> None:
+        target = self._target(app_id)
+        if target is None:
+            return
+        _, base, key = target
+        try:
+            await self.apps.http.delete(
+                f"{base}/{account_id}", headers={"Authorization": f"Bearer {key}"}, timeout=20
+            )
+        except httpx.HTTPError as exc:
+            log.warning("Couldn't remove service account %s from %s: %s", account_id, app_id, exc)
+
+    async def sync(self, account_id: str, only: str | None = None) -> dict:
+        """Push the account to its apps (or just ``only``) and record how that went."""
+        account = self._account(account_id)
+        results = {}
+        for app_id in account["apps"]:
+            if only is None or app_id == only:
+                results[app_id] = await self._push(app_id, account)
+
+        def apply(data: dict) -> None:
+            a = data["accounts"].get(account_id)
+            if a is not None:
+                a.setdefault("sync", {}).update(results)
+
+        self.store.update(FILE, apply)
+        return results
+
+    async def sync_app(self, app: InstalledApp) -> None:
+        """After an app starts: push every account that may use it."""
+        if not app.manifest.service_accounts:
+            return
+        for attempt in range(self.apps.CONNECT_TRIES):  # the app may still be starting
+            if attempt:
+                await asyncio.sleep(self.apps.CONNECT_WAIT)
+            ok = True
+            for account in list(self._data()["accounts"].values()):
+                if app.id in account["apps"]:
+                    result = await self.sync(account["id"], only=app.id)
+                    ok = ok and all(r["ok"] for r in result.values())
+            if ok:
+                return
+
+    async def sync_all(self) -> None:
+        for account_id in list(self._data()["accounts"]):
+            await self.sync(account_id)

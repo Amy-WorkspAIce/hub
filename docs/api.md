@@ -48,6 +48,28 @@ docs (OpenAPI) are at `/docs` on a running hub.
 | PUT/DELETE | `/api/settings/github` | admin | `{token}`: a GitHub token (only needed for private apps or higher rate limits). |
 | PUT/DELETE | `/api/settings/ai` | admin | `{url, key}`: connect an AI Platform the hub didn't install. |
 
+## Service accounts
+
+Named accounts for bots, agents and scripts: one `amy_...` key for every app they may use. The
+hub stores only the key's SHA-256 and pushes the account to each app whose manifest has
+`service_accounts` (`PUT <app><path>/<id>` `{name, key_hash, grants}` with the app's own key;
+`DELETE` when revoked). `grants` are per app; Tasks takes `{"projects": ["AMY"], "role":
+"editor"}` (leave it `{}` to choose projects in Tasks). Accounts are pushed again when an app
+starts or updates, and on every update check.
+
+| Method | Path | Who | |
+|---|---|---|---|
+| GET | `/api/service-accounts` | admin | `{accounts, requests, apps, requests_enabled}`. Accounts carry each app's sync state. Never keys or hashes. |
+| POST | `/api/service-accounts` | admin | `{name, description?, apps: {<app id>: grants}}`: returns `{key, account}`; the key is shown once. |
+| PUT/DELETE | `/api/service-accounts/{id}` | admin | `{description?, apps?}` (apps it loses are removed from them); revoke it everywhere. |
+| POST | `/api/service-accounts/{id}/rotate` | admin | `{key}`: a new key; the old one stops working. |
+| POST | `/api/service-accounts/{id}/sync` | admin | Push it to its apps again. |
+| PUT | `/api/settings/service-account-requests` | admin | `{enabled}`: take requests (off by default). |
+| POST | `/api/service-account-requests/{id}/approve` | admin | Create the account it asked for (`{apps}` to change what it gets). |
+| POST | `/api/service-account-requests/{id}/deny` | admin | |
+| POST | `/api/service-account-requests` | anyone (when on) | `{name, description?, apps, key}`. Make the key yourself (`amy_` + `secrets.token_urlsafe(32)`) and keep it: the hub stores only its hash, so there's nothing to collect later. Rate limited; 20 pending at most; expires after 14 days. |
+| GET | `/api/service-accounts/me` | the account's key | `{status: pending\|denied\|expired, name}` while requested; then `{status: "active", name, apps: [{id, name, port, grants, sync}]}`. 401 for unknown or revoked keys. |
+
 ## Signing in to apps
 
 Apps whose manifest has `identity_env` get a secret from the hub. Open passes them

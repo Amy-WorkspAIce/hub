@@ -82,7 +82,57 @@ export class Api {
   saveExternalAi = (url: string, key: string) =>
     this.request<HubSettings>("/api/settings/ai", { method: "PUT", body: JSON.stringify({ url, key }) });
   clearExternalAi = () => this.request<HubSettings>("/api/settings/ai", { method: "DELETE" });
+
+  serviceAccounts = () => this.request<ServiceAccountsResponse>("/api/service-accounts");
+  createServiceAccount = (body: { name: string; description: string; apps: Grants }) =>
+    this.request<{ key: string; account: ServiceAccount }>("/api/service-accounts", { method: "POST", body: JSON.stringify(body) });
+  updateServiceAccount = (id: string, body: { description?: string; apps?: Grants }) =>
+    this.request<ServiceAccount>(`/api/service-accounts/${id}`, { method: "PUT", body: JSON.stringify(body) });
+  rotateServiceAccount = (id: string) => this.request<{ key: string }>(`/api/service-accounts/${id}/rotate`, { method: "POST" });
+  syncServiceAccount = (id: string) => this.request<unknown>(`/api/service-accounts/${id}/sync`, { method: "POST" });
+  deleteServiceAccount = (id: string) => this.request<void>(`/api/service-accounts/${id}`, { method: "DELETE" });
+  setServiceAccountRequests = (enabled: boolean) =>
+    this.request<unknown>("/api/settings/service-account-requests", { method: "PUT", body: JSON.stringify({ enabled }) });
+  approveRequest = (id: string, apps?: Grants) =>
+    this.request<ServiceAccount>(`/api/service-account-requests/${id}/approve`, { method: "POST", body: JSON.stringify({ apps }) });
+  denyRequest = (id: string) => this.request<unknown>(`/api/service-account-requests/${id}/deny`, { method: "POST" });
 }
+
+/** Per app: what the account may do there (Tasks: {projects: ["AMY"], role: "editor"}); {} leaves it to the app. */
+export type Grants = Record<string, Record<string, unknown>>;
+
+export type ServiceApp = { id: string; name: string; port: number | null; installed: boolean; supported: boolean };
+
+export type SyncState = { ok: boolean; error: string | null; at: number; notes?: string[] };
+
+export type ServiceAccount = {
+  id: string;
+  name: string;
+  description: string;
+  apps: (ServiceApp & { grants: Record<string, unknown>; sync: SyncState | null })[];
+  created_by: string;
+  created_at: number;
+  source: "admin" | "request";
+};
+
+export type ServiceAccountRequest = {
+  id: string;
+  name: string;
+  description: string;
+  apps: (ServiceApp & { grants: Record<string, unknown> })[];
+  client: string;
+  created_at: number;
+  status: "pending" | "approved" | "denied" | "expired";
+  decided_by: string | null;
+  decided_at: number | null;
+};
+
+export type ServiceAccountsResponse = {
+  accounts: ServiceAccount[];
+  requests: ServiceAccountRequest[];
+  apps: ServiceApp[];
+  requests_enabled: boolean;
+};
 
 export type Variant = { id: string; name: string; tag: string; description: string; gpu: boolean };
 export type Setting = { name: string; label: string; description: string; default: string; secret: boolean; required: boolean; variants: string[] };

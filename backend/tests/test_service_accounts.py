@@ -1,0 +1,141 @@
+import hashlib
+import json
+import secrets
+import time
+
+import pytest
+
+from tests.conftest import AUTH, wait_job
+
+TASKS = {
+    "schema": 1, "id": "tasks", "name": "Tasks", "image": "ghcr.io/amy-workspaice/tasks",
+    "port": 8530, "key_env": "AMY_API_KEY", "service_accounts": "/api/service-keys/hub",
+}  # fmt: skip
+
+
+def sha(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def wait_for(cond, timeout=5):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if cond():
+            return
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+@pytest.fixture
+def hub(tmp_path, client, github):
+    (tmp_path / "apps.d").mkdir(exist_ok=True)
+    (tmp_path / "apps.d" / "tasks.json").write_text(json.dumps(TASKS))
+    client.post("/api/apps", headers=AUTH, json={"id": "tasks"})
+    assert wait_job(client, "tasks")["error"] is None
+    github.service_calls.clear()
+    return client
+
+
+def test_admin_creates_rotates_and_revokes(hub, github, docker):
+    r = hub.post("/api/service-accounts", headers=AUTH, json={
+        "name": "Claude", "description": "Dev agent",
+        "apps": {"tasks": {"projects": ["AMY"], "role": "editor"}},
+    })  # fmt: skip
+    assert r.status_code == 201, r.text
+    key, account = r.json()["key"], r.json()["account"]
+    assert key.startswith("amy_") and len(key) > 40
+    env = dict(e.split("=", 1) for e in docker.containers["amy-tasks"]["config"]["Env"])
+    method, host, account_id, body, auth = github.service_calls[-1]
+    assert (method, host, account_id, auth) == (
+        "PUT",
+        "tasks",
+        account["id"],
+        f"Bearer {env['AMY_API_KEY']}",
+    )
+    assert body == {
+        "name": "Claude",
+        "key_hash": sha(key),
+        "grants": {"projects": ["AMY"], "role": "editor"},
+    }
+    assert account["apps"][0]["sync"]["ok"] is True
+
+    listing = hub.get("/api/service-accounts", headers=AUTH).json()
+    assert "key_hash" not in json.dumps(listing) and key not in json.dumps(listing)
+    assert [a["id"] for a in listing["apps"]] == ["tasks"]
+
+    me = hub.get("/api/service-accounts/me", headers={"Authorization": f"Bearer {key}"}).json()
+    assert me["status"] == "active" and me["apps"][0]["id"] == "tasks" and me["apps"][0]["port"]
+
+    new = hub.post(f"/api/service-accounts/{account['id']}/rotate", headers=AUTH).json()["key"]
+    assert github.service_calls[-1][3]["key_hash"] == sha(new)
+    assert (
+        hub.get("/api/service-accounts/me", headers={"Authorization": f"Bearer {key}"}).status_code
+        == 401
+    )
+
+    assert (
+        hub.post("/api/service-accounts", headers=AUTH, json={"name": "claude"}).status_code == 409
+    )
+    assert (
+        hub.post("/api/service-accounts", headers=AUTH, json={"name": "x", "apps": {}}).status_code
+        == 400
+    )
+    assert hub.post("/api/service-accounts", headers=AUTH,
+                    json={"name": "ci", "apps": {"docs": {}}}).status_code == 400  # fmt: skip
+
+    hub.put(f"/api/service-accounts/{account['id']}", headers=AUTH, json={"apps": {}})
+    assert github.service_calls[-1][:3] == ("DELETE", "tasks", account["id"])
+    assert hub.delete(f"/api/service-accounts/{account['id']}", headers=AUTH).status_code == 204
+    assert hub.get("/api/service-accounts", headers=AUTH).json()["accounts"] == []
+
+
+def test_requests_off_by_default_then_approved(hub, github):
+    key = "amy_" + secrets.token_urlsafe(32)
+    ask = {"name": "Claude", "description": "Claude Code, for AMY dev",
+           "apps": {"tasks": {"projects": ["AMY"], "role": "editor"}}, "key": key}  # fmt: skip
+    assert hub.post("/api/service-account-requests", json=ask).status_code == 403
+    hub.put("/api/settings/service-account-requests", headers=AUTH, json={"enabled": True})
+
+    weak = ask | {"key": "amy_short"}
+    assert hub.post("/api/service-account-requests", json=weak).status_code == 400
+    r = hub.post("/api/service-account-requests", json=ask)
+    assert r.status_code == 202, r.text
+    rid = r.json()["id"]
+    assert hub.post("/api/service-account-requests", json=ask).status_code == 409  # same key
+
+    bearer = {"Authorization": f"Bearer {key}"}
+    assert hub.get("/api/service-accounts/me", headers=bearer).json()["status"] == "pending"
+    listing = hub.get("/api/service-accounts", headers=AUTH).json()
+    assert listing["requests"][0]["name"] == "Claude" and key not in json.dumps(listing)
+    assert "key_hash" not in json.dumps(listing)
+    assert github.service_calls == []  # nothing reaches the apps before approval
+
+    account = hub.post(f"/api/service-account-requests/{rid}/approve", headers=AUTH, json={}).json()
+    assert account["source"] == "request" and account["created_by"] == "API key"
+    assert github.service_calls[-1][3]["key_hash"] == sha(key)
+    me = hub.get("/api/service-accounts/me", headers=bearer).json()
+    assert me["status"] == "active" and me["name"] == "Claude"
+    assert hub.post(f"/api/service-account-requests/{rid}/deny", headers=AUTH).status_code == 409
+
+
+def test_denied_request_and_unknown_keys(hub):
+    hub.put("/api/settings/service-account-requests", headers=AUTH, json={"enabled": True})
+    key = "amy_" + secrets.token_urlsafe(32)
+    rid = hub.post("/api/service-account-requests",
+                   json={"name": "bot", "apps": {"tasks": {}}, "key": key}).json()["id"]  # fmt: skip
+    hub.post(f"/api/service-account-requests/{rid}/deny", headers=AUTH)
+    bearer = {"Authorization": f"Bearer {key}"}
+    assert hub.get("/api/service-accounts/me", headers=bearer).json()["status"] == "denied"
+    other = {"Authorization": "Bearer amy_" + secrets.token_urlsafe(32)}
+    assert hub.get("/api/service-accounts/me", headers=other).status_code == 401
+    assert hub.get("/api/service-accounts/me").status_code == 401
+    # requesters can't use the admin routes with their key
+    assert hub.get("/api/service-accounts", headers=bearer).status_code == 401
+
+
+def test_restarted_app_gets_its_accounts_again(hub, github):
+    hub.post("/api/service-accounts", headers=AUTH, json={"name": "ci", "apps": {"tasks": {}}})
+    github.service_calls.clear()
+    hub.post("/api/apps/tasks/restart", headers=AUTH)
+    wait_for(lambda: any(c[0] == "PUT" for c in github.service_calls))
+    assert github.service_calls[0][3]["name"] == "ci"

@@ -3,10 +3,11 @@ import { Api, AuthError, type User } from "./api";
 import { Icon } from "./icons";
 import { AccountView } from "./views/AccountView";
 import { AppsView } from "./views/AppsView";
+import { ServiceAccountsView } from "./views/ServiceAccountsView";
 import { SettingsView } from "./views/SettingsView";
 import { UsersView } from "./views/UsersView";
 
-type View = "apps" | "users" | "settings" | "account";
+type View = "apps" | "users" | "service-accounts" | "settings" | "account";
 
 export function App() {
   const api = useMemo(() => new Api(), []);
@@ -96,6 +97,11 @@ export function App() {
             </button>
           )}
           {admin && (
+            <button className={view === "service-accounts" ? "active" : ""} onClick={() => go("service-accounts")}>
+              <Icon name="lock" /> Service accounts
+            </button>
+          )}
+          {admin && (
             <button className={view === "settings" ? "active" : ""} onClick={() => go("settings")}>
               <Icon name="settings" /> Settings
             </button>
@@ -123,6 +129,7 @@ export function App() {
         )}
         {view === "apps" && <AppsView api={api} admin={admin} onError={onError} onOpenSettings={() => go("settings")} onUpdates={setUpdates} />}
         {view === "users" && admin && <UsersView api={api} me={user} onError={onError} />}
+        {view === "service-accounts" && admin && <ServiceAccountsView api={api} onError={onError} />}
         {view === "settings" && admin && <SettingsView api={api} onError={onError} />}
         {view === "account" && <AccountView api={api} user={user} onError={onError} />}
       </div>

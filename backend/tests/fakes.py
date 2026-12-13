@@ -194,6 +194,8 @@ class FakeGitHub:
         # The AI Platform's connectors API: (method, app id, body, Authorization) per call.
         self.connector_calls: list[tuple[str, str, dict | None, str | None]] = []
         self.ai_down = False
+        # Apps' service account API: (method, host, account id, body, Authorization) per call.
+        self.service_calls: list[tuple[str, str, str, dict | None, str | None]] = []
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -217,6 +219,13 @@ class FakeGitHub:
             auth = request.headers.get("Authorization")
             self.connector_calls.append((request.method, path.rsplit("/", 1)[1], body, auth))
             return httpx.Response(204 if request.method == "DELETE" else 200, json=body)
+        if "/api/service-keys/hub/" in path and host != "api.github.com":
+            body = json.loads(request.content) if request.content else None
+            auth = request.headers.get("Authorization")
+            self.service_calls.append((request.method, host, path.rsplit("/", 1)[1], body, auth))
+            if request.method == "DELETE":
+                return httpx.Response(204)
+            return httpx.Response(200, json={"ok": True, "notes": []})
         if host != "api.github.com":
             base = f"{request.url.scheme}://{request.url.netloc.decode()}"
             if path == "/v1/models" and base in self.ai_platforms:

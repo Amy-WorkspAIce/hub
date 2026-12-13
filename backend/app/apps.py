@@ -100,6 +100,8 @@ class AppManager:
         self.docker = docker
         self.store = store
         self.http = http
+        # Called (as background tasks) with each app after it's installed, started or updated.
+        self.started_hooks: list = []
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task] = set()
         # app id -> {"available": bool | None, "checked_at": float, "error": str | None}
@@ -218,7 +220,10 @@ class AppManager:
         return True
 
     def _connect_soon(self, app: InstalledApp) -> None:
-        """After an app (re)starts: connect it, or everything if it's the AI Platform."""
+        """After an app (re)starts: connect it, or everything if it's the AI Platform. Also
+        runs the ``started_hooks`` (e.g. pushing service accounts to it)."""
+        for hook in self.started_hooks:
+            self._spawn(hook(app))
         if "ai" in app.manifest.provides:
             only = None
         elif app.manifest.mcp:
@@ -453,6 +458,7 @@ class AppManager:
             await self.recreate(app, "Started while its container was missing")
             return
         await self.docker.start(self.container(app_id))
+        self._connect_soon(app)
 
     async def recreate(self, app: InstalledApp, why: str) -> None:
         """Make an installed app's container again from its saved settings (its data lives
@@ -480,8 +486,9 @@ class AppManager:
         await self.docker.stop(self.container(app_id))
 
     async def restart(self, app_id: str) -> None:
-        self._get(app_id)
+        app = self._get(app_id)
         await self.docker.restart(self.container(app_id))
+        self._connect_soon(app)
 
     async def update(self, app_id: str, manifest: AppManifest | None = None) -> Job:
         """Pull the latest image and recreate the container with the same settings and data.

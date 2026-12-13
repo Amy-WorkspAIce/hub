@@ -91,6 +91,10 @@ class AppManifest(BaseModel):
     # then signs people in to the app with their own hub account (see app.identity) instead
     # of handing them the app's key.
     identity_env: str | None = Field(default=None, pattern=ENV_NAME)
+    # Where the app takes service accounts from the hub (e.g. "/api/service-keys/hub"): the
+    # hub PUTs ``<path>/<account id>`` with the account's name, key hash and grants, and
+    # DELETEs it when the account is revoked or loses the app. Calls use the app's own key.
+    service_accounts: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     # False while an app is listed but has no published image yet.
     available: bool = True
 

@@ -11,13 +11,14 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import __version__, auth_routes, routes
+from app import __version__, auth_routes, routes, service_routes
 from app.apps import AppManager
 from app.auth import Accounts
 from app.catalog import Discovery
 from app.config import Settings, get_settings
 from app.docker import Docker
 from app.security import load_or_create_api_key
+from app.service_accounts import ServiceAccounts
 from app.store import Store
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -56,6 +57,7 @@ def create_app(
     app.state.store = Store(settings.data_dir)
     app.state.accounts = Accounts(app.state.store)
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
+    app.state.service_accounts = ServiceAccounts(app.state.store, app.state.apps)
     app.state.discovery = Discovery(
         app.state.http,
         settings.github_org,
@@ -67,6 +69,8 @@ def create_app(
 
     app.add_middleware(GZipMiddleware, minimum_size=2048)
     app.include_router(routes.public)
+    app.include_router(service_routes.bots)
+    app.include_router(service_routes.admin)
     app.include_router(routes.router)
     app.include_router(routes.admin)
     app.include_router(auth_routes.public)
@@ -92,6 +96,7 @@ async def _check_updates_regularly(app: FastAPI) -> None:
             await app.state.apps.prune_images()  # images left by updates, including older hubs'
             await app.state.apps.check_updates(app.state.http)
             await app.state.apps.connect_apps()  # in case the AI Platform lost track of them
+            await app.state.service_accounts.sync_all()  # and apps of their service accounts
         except Exception:  # noqa: BLE001 - a failed check must never stop the loop
             logging.getLogger(__name__).exception("Update check failed")
         await asyncio.sleep(app.state.settings.update_check_hours * 3600)
