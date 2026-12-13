@@ -154,3 +154,7 @@ button.update-ready { border-color: var(--solar); color: var(--solar); }
 .add-user { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: var(--space-2); align-items: center; }
 .add-user .full { grid-column: 1 / -1; margin: 0; }
 @media (max-width: 700px) { .add-user { grid-template-columns: 1fr; } }
+
+.head-actions { display: inline-flex; align-items: center; gap: var(--space-3); }
+.history { list-style: none; margin: 0 0 var(--space-4); padding: 0; max-height: 220px; overflow: auto; font-size: 13px; }
+.history li { display: grid; grid-template-columns: 170px 110px 1fr; gap: var(--space-2); padding: 4px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,.08)); }

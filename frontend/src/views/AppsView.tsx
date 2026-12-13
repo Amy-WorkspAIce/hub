@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Api, AppsResponse, CatalogApp, CatalogResponse, InstalledApp, Job } from "../api";
+import type { Api, AppEvent, AppsResponse, CatalogApp, CatalogResponse, InstalledApp, Job } from "../api";
 import { Icon } from "../icons";
 
 type Props = {
@@ -30,6 +30,15 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
       onError(e);
     }
   }, [api, onError, onUpdates]);
+
+  async function updateAll() {
+    try {
+      await api.updateAll();
+      await loadApps();
+    } catch (e) {
+      onError(e);
+    }
+  }
 
   async function checkUpdates() {
     setChecking(true);
@@ -107,6 +116,7 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
     ...(catalog?.apps ?? []).map((a) => [a.manifest.id, a.manifest.name]),
   ]);
 
+  const updatable = apps.apps.filter((a) => a.update_available && !(a.job && !a.job.done)).length;
   return (
     <div className="page">
       <h1>Apps</h1>
@@ -124,10 +134,17 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
         <div className="section-head">
           <h2 className="label">Installed</h2>
           {admin && apps.apps.length > 0 && (
-            <button className="link small" disabled={checking} onClick={() => void checkUpdates()}>
-              <Icon name="download" size={14} /> {checking ? "Checking…" : "Check for updates"}
-              {apps.updates_checked_at && !checking && <span className="muted"> · last checked {ago(apps.updates_checked_at)}</span>}
-            </button>
+            <span className="head-actions">
+              {updatable > 0 && (
+                <button className="secondary update-ready small" onClick={() => void updateAll()}>
+                  <Icon name="download" size={14} /> Update all ({updatable})
+                </button>
+              )}
+              <button className="link small" disabled={checking} onClick={() => void checkUpdates()}>
+                <Icon name="download" size={14} /> {checking ? "Checking…" : "Check for updates"}
+                {apps.updates_checked_at && !checking && <span className="muted"> · last checked {ago(apps.updates_checked_at)}</span>}
+              </button>
+            </span>
           )}
         </div>
         {apps.apps.length === 0 && pending.length === 0 ? (
@@ -373,7 +390,7 @@ function InstalledCard({
           <Icon name="download" size={14} /> Update
         </button>
         <button className="link" onClick={onLogs}>
-          <Icon name="logs" size={14} /> Logs
+          <Icon name="logs" size={14} /> Logs &amp; history
         </button>
         {app.has_key && (admin || !app.accounts) && (
           <button
@@ -504,18 +521,23 @@ function InstallDialog({
 
 function LogsDialog({ api, app, onClose }: { api: Api; app: InstalledApp; onClose: () => void }) {
   const [text, setText] = useState("Loading…");
+  const [events, setEvents] = useState<AppEvent[] | null>(null);
   const load = useCallback(() => {
     api
       .logs(app.id)
       .then((r) => setText(r.logs || "(no output)"))
       .catch((e) => setText(e instanceof Error ? e.message : String(e)));
+    api
+      .history(app.id)
+      .then((r) => setEvents(r.events))
+      .catch(() => setEvents([]));
   }, [api, app.id]);
   useEffect(() => load(), [load]);
   return (
     <div className="dialog-backdrop" onClick={onClose}>
       <div className="dialog wide" onClick={(e) => e.stopPropagation()}>
         <div className="section-head">
-          <h2>{app.name} logs</h2>
+          <h2>{app.name}</h2>
           <span>
             <button className="link" onClick={load}>
               <Icon name="restart" size={14} /> Refresh
@@ -525,6 +547,23 @@ function LogsDialog({ api, app, onClose }: { api: Api; app: InstalledApp; onClos
             </button>
           </span>
         </div>
+        <h3 className="label">History</h3>
+        {events === null ? (
+          <p className="muted small">Loading…</p>
+        ) : events.length === 0 ? (
+          <p className="muted small">Nothing has happened to it since the hub started keeping track (it stopping, going missing, being repaired).</p>
+        ) : (
+          <ul className="history">
+            {events.map((e, i) => (
+              <li key={i}>
+                <span className="muted">{new Date(e.at * 1000).toLocaleString()}</span>
+                <strong className={/fail|missing|stopped/.test(e.kind) ? "warn" : undefined}>{e.kind}</strong>
+                <span>{e.detail}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <h3 className="label">Logs</h3>
         <pre className="logs">{text}</pre>
       </div>
     </div>

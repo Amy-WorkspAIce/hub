@@ -32,9 +32,11 @@ docs (OpenAPI) are at `/docs` on a running hub.
 | GET | `/api/apps` | member | Installed apps: state, ports, update available, `has_key`, `accounts`, settings (secrets masked). |
 | POST | `/api/apps` | admin | `{id, variant?, settings?, host_port?}`: install (202; follow progress in `/api/apps`). |
 | POST | `/api/apps/check-updates` | admin | Check every app for a newer image. |
-| POST | `/api/apps/{id}/{action}` | admin | `start`, `stop`, `restart` or `update` (keeps data and settings). |
+| POST | `/api/apps/update-all` | admin | Update every app with an update available, one at a time; returns the ids `queued`. |
+| POST | `/api/apps/{id}/{action}` | admin | `start` (recreates the container if it's missing), `stop`, `restart` or `update` (keeps data and settings). |
 | DELETE | `/api/apps/{id}` | admin | Uninstall (`?delete_data=true` also deletes its volume). |
 | GET | `/api/apps/{id}/logs` | admin | The container's recent logs (`?tail=`). |
+| GET | `/api/apps/{id}/history` | admin | What happened to the app: stopped (and why), missing, repaired, update failed... (`/api/apps/history` for all apps). |
 | GET | `/api/apps/{id}/sign-in` | member | What **Open** passes to the app: `{identity, port}`, a two-minute single-use token naming you, for apps that take hub accounts; else `{key, port}`. |
 | GET | `/api/apps/{id}/credentials` | member/admin | `{key, port}`: the app's own API key, for scripts. For apps that take hub accounts, admins only. |
 

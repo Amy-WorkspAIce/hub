@@ -41,6 +41,8 @@ class FakeDocker:
         self.pull_error: str | None = None
         # Starting a container fails with this (e.g. the GPU driver isn't loaded yet).
         self.start_error: str | None = None
+        # The next N container creates fail (e.g. an update cut short).
+        self.create_failures = 0
         # image id -> RepoDigests (what Docker recorded when it pulled the image)
         self.repo_digests: dict[str, list[str]] = {}
         # Untagged images (GET /images/json?filters=dangling) and the ones deleted.
@@ -96,6 +98,9 @@ class FakeDocker:
             if name in self.containers:
                 return httpx.Response(409, json={"message": "Conflict"})
             config = json.loads(request.content)
+            if self.create_failures:
+                self.create_failures -= 1
+                return httpx.Response(500, json={"message": "create failed"})
             if config["HostConfig"].get("DeviceRequests") and "nvidia" not in self.runtimes:
                 return httpx.Response(
                     500,

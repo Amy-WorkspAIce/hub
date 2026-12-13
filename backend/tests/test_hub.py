@@ -419,3 +419,76 @@ def test_apps_that_serve_mcp_are_connected_to_the_ai_platform(tmp_path, client, 
 
     client.delete("/api/apps/docs", headers=AUTH)
     assert github.connector_calls[-1][:2] == ("DELETE", "docs")
+
+
+def test_missing_containers_are_recreated_and_recorded(client, docker):
+    import asyncio
+
+    apps = client.app.state.apps
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    assert asyncio.run(apps.watch()) == []
+
+    # Something removed the container (a cut-short update, a hub restart mid-update...).
+    del docker.containers["amy-ai-platform"]
+    assert client.get("/api/apps", headers=AUTH).json()["apps"][0]["state"] == "missing"
+    assert asyncio.run(apps.watch()) == ["ai-platform"]
+    assert docker.containers["amy-ai-platform"]["state"] == "running"
+    kinds = [
+        e["kind"]
+        for e in client.get("/api/apps/ai-platform/history", headers=AUTH).json()["events"]
+    ]
+    assert kinds[:2] == ["repaired", "missing"]
+
+    # Start on a missing app recreates it too.
+    del docker.containers["amy-ai-platform"]
+    assert client.post("/api/apps/ai-platform/start", headers=AUTH).status_code == 200
+    assert docker.containers["amy-ai-platform"]["state"] == "running"
+
+    # Stopping on purpose is recorded but left alone.
+    client.post("/api/apps/ai-platform/stop", headers=AUTH)
+    asyncio.run(apps.watch())
+    assert docker.containers["amy-ai-platform"]["state"] == "exited"
+    assert client.get("/api/apps/history", headers=AUTH).json()["events"][0]["kind"] == "stopped"
+
+
+def test_failed_update_restores_the_app(client, docker):
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    docker.create_failures = 1  # the update's create fails after the old container is removed
+    client.post("/api/apps/ai-platform/update", headers=AUTH)
+    job = wait_job(client, "ai-platform")
+    assert job["error"] and "restored" in job["warning"]
+    assert docker.containers["amy-ai-platform"]["state"] == "running"
+
+
+def test_uninstall_is_not_mistaken_for_missing(client, docker):
+    import asyncio
+
+    apps = client.app.state.apps
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    apps.removing.add("ai-platform")
+    del docker.containers["amy-ai-platform"]
+    assert asyncio.run(apps.watch()) == []
+    assert "amy-ai-platform" not in docker.containers
+
+
+def test_update_all_updates_one_app_at_a_time(client, docker):
+    import time as _t
+
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    apps = client.app.state.apps
+    apps.updates["ai-platform"] = {"available": True, "checked_at": 0, "error": None}
+    pulls = len(docker.pulls)
+    queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
+    assert queued == ["ai-platform"]
+    for _ in range(100):
+        job = apps.jobs["ai-platform"]
+        if job.done and job.phase == "Updated":
+            break
+        _t.sleep(0.05)
+    assert apps.jobs["ai-platform"].error is None
+    assert len(docker.pulls) == pulls + 1
+    assert client.post("/api/apps/update-all", headers=AUTH).json()["queued"] == []

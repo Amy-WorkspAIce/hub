@@ -72,6 +72,8 @@ export class Api {
   /** What Open passes to an app: a one-time token naming you (apps with accounts) or its key. */
   signIn = (id: string) => this.request<{ identity?: string; key?: string; port: number }>(`/api/apps/${id}/sign-in`);
   checkUpdates = () => this.request<{ updates: Record<string, { available: boolean | null; error: string | null }> }>("/api/apps/check-updates", { method: "POST" });
+  updateAll = () => this.request<{ queued: string[] }>("/api/apps/update-all", { method: "POST" });
+  history = (id: string) => this.request<{ events: AppEvent[] }>(`/api/apps/${id}/history`);
   logs = (id: string) => this.request<{ logs: string }>(`/api/apps/${id}/logs?tail=300`);
   settings = () => this.request<HubSettings>("/api/settings");
   saveGithubToken = (token: string) =>
@@ -171,3 +173,6 @@ export type HubSettings = {
   external_ai: { url: string } | null;
   version: string;
 };
+
+/** Something that happened to an app: it stopped, went missing, was repaired... */
+export type AppEvent = { at: number; app: string; kind: string; detail: string };

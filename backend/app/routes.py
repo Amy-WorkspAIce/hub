@@ -213,6 +213,27 @@ async def check_updates(request: Request) -> dict:
     return {"updates": results}
 
 
+@admin.post("/apps/update-all")
+async def update_all(request: Request) -> dict:
+    """Update every app with an update available, one at a time."""
+    manager = _manager(request)
+    ids = [
+        a for a, u in manager.updates.items() if u.get("available") and a in _store(request).apps()
+    ]
+    manifests = {a: await _find(request, a) for a in ids}
+    return {"queued": await manager.update_all(manifests)}
+
+
+@admin.get("/apps/history")
+async def all_history(request: Request, limit: int = 100) -> dict:
+    return {"events": _manager(request).history(None, min(limit, 300))}
+
+
+@admin.get("/apps/{app_id}/history")
+async def app_history(request: Request, app_id: str, limit: int = 50) -> dict:
+    return {"events": _manager(request).history(app_id, min(limit, 300))}
+
+
 @admin.post("/apps/{app_id}/{action}")
 async def app_action(request: Request, app_id: str, action: str) -> dict:
     manager = _manager(request)

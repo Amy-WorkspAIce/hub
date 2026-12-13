@@ -105,6 +105,32 @@ class AppManager:
         # Watchdog: restart attempts per app, and when the next one may happen.
         self.revivals: dict[str, tuple[int, float]] = {}
         self.updates_checked_at: float = 0
+        # Watchdog: the state each app was last seen in, to note when it changes.
+        self.seen: dict[str, str] = {}
+        self.removing: set[str] = set()  # being uninstalled: not missing, leave alone
+
+    # ------------------------------------------------------------- history
+
+    HISTORY_KEEP = 300
+
+    def record(self, app_id: str, kind: str, detail: str) -> None:
+        """Note something that happened to an app (stopped, went missing, was repaired...),
+        kept in ``history.json`` so problems can be traced after the fact."""
+        entry = {"at": time.time(), "app": app_id, "kind": kind, "detail": detail}
+        log.info("%s: %s (%s)", app_id, kind, detail)
+
+        def add(data: dict) -> None:
+            events = data.setdefault("events", [])
+            events.append(entry)
+            del events[: -self.HISTORY_KEEP]
+
+        self.store.update("history.json", add)
+
+    def history(self, app_id: str | None = None, limit: int = 50) -> list[dict]:
+        events = self.store.read("history.json").get("events", [])
+        if app_id:
+            events = [e for e in events if e.get("app") == app_id]
+        return list(reversed(events[-limit:]))
 
     def container(self, app_id: str) -> str:
         return f"{self.settings.container_prefix}{app_id}"
@@ -399,8 +425,32 @@ class AppManager:
         return app
 
     async def start(self, app_id: str) -> None:
-        self._get(app_id)
+        app = self._get(app_id)
+        if await self.docker.inspect(self.container(app_id)) is None:
+            await self.recreate(app, "Started while its container was missing")
+            return
         await self.docker.start(self.container(app_id))
+
+    async def recreate(self, app: InstalledApp, why: str) -> None:
+        """Make an installed app's container again from its saved settings (its data lives
+        in its volume, so nothing is lost), downloading the image first if it's gone."""
+        job = Job(app.id, "repair")
+        try:
+            await self.docker.ensure_network(self.settings.network)
+            await self.docker.remove(self.container(app.id))
+            try:
+                await self._create(app, job)
+            except DockerError as exc:
+                if exc.status != 404:  # 404: the image isn't on this machine any more
+                    raise
+                await self._pull(app, job)
+                await self._create(app, job)
+            await self.docker.start(self.container(app.id))
+        except (DockerError, AppError) as exc:
+            self.record(app.id, "repair failed", f"{why}; couldn't recreate it: {exc}")
+            raise
+        self.record(app.id, "repaired", f"{why}; recreated its container")
+        self._connect_soon(app)
 
     async def stop(self, app_id: str) -> None:
         self._get(app_id)
@@ -456,11 +506,46 @@ class AppManager:
                 }
             except (DockerError, AppError) as exc:
                 job.error = str(exc)
+                self.record(app_id, "update failed", str(exc))
+                # The old container may be gone already: don't leave the app missing.
+                if await self._missing(app_id):
+                    try:
+                        await self.recreate(app, "Its update failed part-way")
+                        job.warning = "The update failed; the app was restored and is running."
+                    except (DockerError, AppError):
+                        pass
             finally:
                 job.done = True
 
         self._spawn(run())
         return job
+
+    async def _missing(self, app_id: str) -> bool:
+        try:
+            return await self.docker.inspect(self.container(app_id)) is None
+        except DockerError:
+            return False
+
+    async def update_all(self, manifests: dict[str, AppManifest | None]) -> list[str]:
+        """Update several apps one after another (big images, one download at a time). Each
+        shows "Waiting" until its turn. Returns the app ids queued."""
+        queued = [a for a in manifests if not (self.jobs.get(a) and not self.jobs[a].done)]
+        for app_id in queued:
+            waiting = Job(app_id, "update", phase="Waiting for the other updates")
+            self.jobs[app_id] = waiting
+
+        async def run() -> None:
+            for app_id in queued:
+                try:
+                    job = await self.update(app_id, manifests[app_id])
+                except (DockerError, AppError) as exc:
+                    self.jobs[app_id] = Job(app_id, "update", done=True, error=str(exc))
+                    continue
+                while not job.done:
+                    await asyncio.sleep(1)
+
+        self._spawn(run())
+        return queued
 
     async def uninstall(self, app_id: str, delete_data: bool = False) -> list[str]:
         """Remove the container (and optionally its data). Returns notes for the user."""
@@ -476,17 +561,22 @@ class AppManager:
                 f"{', '.join(dependents)} used {app.manifest.name} and won't work until you "
                 "install it again or connect another one in Settings."
             )
-        await self._disconnect(app)
-        await self.docker.remove(self.container(app_id))
-        if delete_data and app.manifest.data:
-            if self.settings.apps_dir:
-                notes.append(
-                    f"Data in {self.settings.apps_dir.rstrip('/')}/{app_id} was kept; delete it "
-                    "on the host if you no longer need it."
-                )
-            else:
-                await self.docker.remove_volume(self.volume(app_id))
-        self.store.remove_app(app_id)
+        self.removing.add(app_id)
+        try:
+            await self._disconnect(app)
+            await self.docker.remove(self.container(app_id))
+            if delete_data and app.manifest.data:
+                if self.settings.apps_dir:
+                    notes.append(
+                        f"Data in {self.settings.apps_dir.rstrip('/')}/{app_id} was kept; "
+                        "delete it on the host if you no longer need it."
+                    )
+                else:
+                    await self.docker.remove_volume(self.volume(app_id))
+            self.store.remove_app(app_id)
+        finally:
+            self.removing.discard(app_id)
+            self.seen.pop(app_id, None)
         self.jobs.pop(app_id, None)
         return notes
 
@@ -562,25 +652,51 @@ class AppManager:
         now = time.time()
         for app_id in self.store.apps():
             job = self.jobs.get(app_id)
-            if job and not job.done:
-                continue  # installing or updating
+            if (job and not job.done) or app_id in self.removing:
+                continue  # installing, updating or uninstalling
             info = await self.docker.inspect(self.container(app_id))
             state = (info or {}).get("State") or {}
-            if state.get("Running") or state.get("Status") == "running":
+            running = bool(state.get("Running") or state.get("Status") == "running")
+            now_seen = (
+                "running" if running else ("missing" if not info else state.get("Status", "?"))
+            )
+            before = self.seen.get(app_id)
+            self.seen[app_id] = now_seen
+            if running:
                 self.revivals.pop(app_id, None)
+                if before and before != "running":
+                    self.record(app_id, "running", f"Running again (was {before})")
                 continue
-            if not info or not (state.get("Error") or state.get("Status") == "created"):
-                continue
+            if now_seen != before:
+                if not info:
+                    self.record(app_id, "missing", "Its container was gone")
+                else:
+                    when = state.get("FinishedAt") or ""
+                    self.record(
+                        app_id,
+                        "stopped",
+                        stop_reason(state)
+                        + ("" if when.startswith("0001") else f" at {when[:19]}Z"),
+                    )
+            needs_start = bool(state.get("Error") or state.get("Status") == "created")
+            if info and not needs_start:
+                continue  # stopped on purpose (or by Docker after a crash: its policy restarts it)
             attempts, next_at = self.revivals.get(app_id, (0, 0.0))
             if now < next_at:
                 continue
             # Back off: 1, 2, 4 ... minutes, at most 30.
             self.revivals[app_id] = (attempts + 1, now + min(60 * 2**attempts, 1800))
-            log.warning("Starting %s, which failed to start: %s", app_id, stop_reason(state))
             try:
-                await self.docker.start(self.container(app_id))
+                if not info:
+                    await self.recreate(self.store.apps()[app_id], "Its container was missing")
+                else:
+                    log.warning(
+                        "Starting %s, which failed to start: %s", app_id, stop_reason(state)
+                    )
+                    await self.docker.start(self.container(app_id))
+                    self.record(app_id, "started", f"Started it after: {stop_reason(state)}")
                 started.append(app_id)
-            except DockerError as exc:
+            except (DockerError, AppError) as exc:
                 log.warning("Couldn't start %s: %s", app_id, exc)
         return started
 
