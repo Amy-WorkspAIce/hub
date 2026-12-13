@@ -1,0 +1,55 @@
+# Hub API
+
+The hub's web page uses this API, and scripts can too. Two ways in:
+
+- **The hub API key** (printed in the logs on first start, saved to `/data/secrets/api_key`) as
+  `Authorization: Bearer <key>`. It counts as an admin. Use it for scripts.
+- **A signed-in account**: the browser keeps an HttpOnly session cookie. Changes made with the
+  cookie (anything but GET) must send the header `X-Amy-Hub: 1`, which other sites can't add.
+
+**Members** can see and open apps; everything else needs an **admin** (or the key). Interactive
+docs (OpenAPI) are at `/docs` on a running hub.
+
+## Accounts
+
+| Method | Path | Who | |
+|---|---|---|---|
+| GET | `/api/auth/status` | anyone | Whether the hub still needs its first admin, and who's signed in. |
+| POST | `/api/auth/setup` | anyone | `{api_key, username, password}`: create the first admin (needs the hub key once). |
+| POST | `/api/auth/login` | anyone | `{username, password}`: sign in (sets the cookie). Failed attempts are rate limited. |
+| POST | `/api/auth/logout` | anyone | Sign out. |
+| PUT | `/api/auth/password` | signed in | `{current, new}`: change your password. |
+| GET/POST | `/api/users` | admin | List accounts; create one (`{username, password, role: admin\|member}`). |
+| PATCH/DELETE | `/api/users/{id}` | admin | Change `role` or `password`; delete (the last admin can't be removed). |
+
+## Apps
+
+| Method | Path | Who | |
+|---|---|---|---|
+| GET | `/health` | anyone | `{status, version}`. |
+| GET | `/api/system` | member | Hub version, Docker and GPU status. |
+| GET | `/api/catalog` | admin | Apps you can install, found in the GitHub org (`?refresh=true` re-reads it). |
+| GET | `/api/apps` | member | Installed apps: state, ports, update available, `has_key`, `accounts`, settings (secrets masked). |
+| POST | `/api/apps` | admin | `{id, variant?, settings?, host_port?}`: install (202; follow progress in `/api/apps`). |
+| POST | `/api/apps/check-updates` | admin | Check every app for a newer image. |
+| POST | `/api/apps/{id}/{action}` | admin | `start`, `stop`, `restart` or `update` (keeps data and settings). |
+| DELETE | `/api/apps/{id}` | admin | Uninstall (`?delete_data=true` also deletes its volume). |
+| GET | `/api/apps/{id}/logs` | admin | The container's recent logs (`?tail=`). |
+| GET | `/api/apps/{id}/sign-in` | member | What **Open** passes to the app: `{identity, port}`, a two-minute single-use token naming you, for apps that take hub accounts; else `{key, port}`. |
+| GET | `/api/apps/{id}/credentials` | member/admin | `{key, port}`: the app's own API key, for scripts. For apps that take hub accounts, admins only. |
+
+## Settings
+
+| Method | Path | Who | |
+|---|---|---|---|
+| GET | `/api/settings` | admin | GitHub token status, connected AI Platform, defaults. |
+| PUT/DELETE | `/api/settings/github` | admin | `{token}`: a GitHub token (only needed for private apps or higher rate limits). |
+| PUT/DELETE | `/api/settings/ai` | admin | `{url, key}`: connect an AI Platform the hub didn't install. |
+
+## Signing in to apps
+
+Apps whose manifest has `identity_env` get a secret from the hub. Open passes them
+`#amy-id=<token>`: base64url JSON `{v, aud, sub, name, role, iat, exp, jti}`, a dot, and the
+base64url HMAC-SHA256 of that payload text with the secret. Apps check the signature, that `aud`
+is their id and that it hasn't expired, accept each `jti` once, and start a session of their own.
+See [app-manifest.md](app-manifest.md) and `backend/app/identity.py`.

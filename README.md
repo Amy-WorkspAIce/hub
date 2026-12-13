@@ -49,9 +49,6 @@ Or use `deploy/docker/docker-compose.yml`.
 Open `http://<host>:8480`: the first visit asks for that API key once and creates your admin
 account.
 
-> While this repo is private, its image is too: run `docker login ghcr.io` (username: your
-> GitHub user, password: a classic token with `read:packages`) on the host first.
-
 ## Security
 
 The hub talks to Docker through its socket, which is root-level access to the host's Docker
@@ -66,6 +63,12 @@ from the hub; **Open** passes them a two-minute, single-use token naming you, si
 each person sees only their own and shared things there and the app's key stays with admins.
 Older apps still get their key on Open (members then have that app's full access). See
 `backend/app/identity.py` for the token format.
+
+## API
+
+The web page is built on the hub's HTTP API, open to scripts with the hub API key: see
+[docs/api.md](docs/api.md). Apps describe themselves to the hub with a manifest:
+[docs/app-manifest.md](docs/app-manifest.md).
 
 ## Configuration
 
