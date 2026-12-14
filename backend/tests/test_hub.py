@@ -504,3 +504,25 @@ def test_hub_joins_the_suite_network_once(make_client, docker):
     assert "amy-suite" in docker.containers["amy-hub"]["networks"]
     assert "amy-suite" in docker.networks
     assert asyncio.run(apps.join_suite_network()) is False  # already on it
+
+
+def test_uninstall_notes_tell_required_from_optional_uses(client, docker, github):
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    wait_job(client, "tavern")
+    github.manifests["Amy-WorkspAIce/docs"] = {
+        **TAVERN_MANIFEST, "id": "docs", "name": "Docs", "image": "ghcr.io/amy-workspaice/docs",
+        "port": 8500, "requires": {"ai": {"url_env": "AMY_AI_URL", "key_env": "AMY_AI_KEY",
+                                          "optional": True}},
+    }  # fmt: skip
+    github.repos.append({"full_name": "Amy-WorkspAIce/docs", "private": False,
+                         "topics": ["amy-workspaice-app"], "default_branch": "main"})  # fmt: skip
+    client.get("/api/catalog?refresh=true", headers=AUTH)
+    client.post("/api/apps", headers=AUTH, json={"id": "docs"})
+    wait_job(client, "docs")
+    notes = client.delete("/api/apps/ai-platform", headers=AUTH).json()["notes"]
+    text = " ".join(notes)
+    assert "Tavern used AI Platform and won't work" in text
+    assert "Docs used AI Platform for extras; they keep working" in text

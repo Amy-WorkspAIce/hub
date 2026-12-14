@@ -581,15 +581,27 @@ class AppManager:
         """Remove the container (and optionally its data). Returns notes for the user."""
         app = self._get(app_id)
         notes = []
-        dependents = [
+        others = [a for a in self.store.apps().values() if a.id != app_id]
+        needs = [
             a.manifest.name
-            for a in self.store.apps().values()
-            if a.id != app_id and any(r in app.manifest.provides for r in a.manifest.requires)
+            for a in others
+            if any(
+                not req.optional
+                for r, req in a.manifest.requires.items()
+                if r in app.manifest.provides
+            )
         ]
-        if dependents:
+        uses = [a.manifest.name for a in others if a.manifest.name not in needs and any(
+            r in app.manifest.provides for r in a.manifest.requires)]  # fmt: skip
+        if needs:
             notes.append(
-                f"{', '.join(dependents)} used {app.manifest.name} and won't work until you "
+                f"{', '.join(needs)} used {app.manifest.name} and won't work until you "
                 "install it again or connect another one in Settings."
+            )
+        if uses:
+            notes.append(
+                f"{', '.join(uses)} used {app.manifest.name} for extras; they keep working "
+                "without it."
             )
         self.removing.add(app_id)
         try:
