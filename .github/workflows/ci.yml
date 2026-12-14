@@ -24,6 +24,18 @@ jobs:
       - run: ruff format --check .
       - run: pytest -q
 
+  gateway-config:
+    # The HTTPS gateway's Caddyfile (app.gateway) must be one the real Caddy accepts.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e "./backend"
+      - run: cd backend && python scripts/sample_caddyfile.py > ../Caddyfile && cat ../Caddyfile
+      - run: docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

@@ -233,8 +233,13 @@ async def list_apps(request: Request, user: User = Depends(status_user)) -> dict
     if user.role == "status":  # a service account: state and versions, not settings
         for a in apps:
             a.pop("settings", None)
+    gateway = request.app.state.gateway
+    ports = gateway.ports()
+    for a in apps:
+        a["gateway_port"] = ports.get(a["id"])
     ai = manager.service("ai", installed)
     return {
+        "gateway": {"hub_port": ports.get("hub"), "names": gateway.names()} if ports else None,
         "apps": apps,
         "pending": pending,
         "docker_error": docker_error,
@@ -317,6 +322,7 @@ async def app_action(request: Request, app_id: str, action: str) -> dict:
 async def uninstall(request: Request, app_id: str, delete_data: bool = False) -> dict:
     try:
         notes = await _manager(request).uninstall(app_id, delete_data)
+        await request.app.state.gateway.forget(app_id)
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
     except DockerError as exc:

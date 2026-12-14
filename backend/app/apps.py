@@ -112,6 +112,8 @@ class AppManager:
         # Watchdog: the state each app was last seen in, to note when it changes.
         self.seen: dict[str, str] = {}
         self.removing: set[str] = set()  # being uninstalled: not missing, leave alone
+        # The hub's own container name on the suite network (the HTTPS gateway proxies to it).
+        self.hub_name: str | None = None
 
     # ------------------------------------------------------------- history
 
@@ -171,7 +173,9 @@ class AppManager:
         names = [self.settings.hub_container] if self.settings.hub_container else []
         names += [socket.gethostname(), "amy-hub"]
         for name in names:
-            if name and await self.docker.inspect(name) is not None:
+            info = await self.docker.inspect(name) if name else None
+            if info is not None:
+                self.hub_name = (info.get("Name") or name).lstrip("/")
                 joined = await self.docker.join_network(self.settings.network, name)
                 if joined:
                     log.info("Joined the %s network to reach the apps", self.settings.network)

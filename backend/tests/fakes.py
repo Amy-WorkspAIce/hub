@@ -34,6 +34,7 @@ TAVERN_MANIFEST = {
 class FakeDocker:
     def __init__(self, runtimes: dict | None = None, used_ports: list[int] | None = None):
         self.containers: dict[str, dict] = {}
+        self.missing_paths: set[str] = set()  # bind mounts whose host path doesn't exist
         self.networks: set[str] = set()
         self.volumes_removed: list[str] = []
         self.pulls: list[tuple[str, str, dict | None]] = []
@@ -116,6 +117,10 @@ class FakeDocker:
                         "message": 'could not select device driver "" with capabilities: [[gpu]]'
                     },
                 )
+            for m in config["HostConfig"].get("Mounts") or []:
+                if m["Type"] == "bind" and m["Source"] in self.missing_paths:
+                    msg = f'invalid mount config for type "bind": bind source path does not exist: {m["Source"]}'
+                    return httpx.Response(400, json={"message": msg})
             self.containers[name] = {"config": config, "state": "created"}
             return httpx.Response(201, json={"Id": name})
         parts = path.strip("/").split("/")
@@ -145,8 +150,22 @@ class FakeDocker:
                 state = {"Status": c["state"], "Running": c["state"] == "running",
                          "Error": c.get("error", ""), "ExitCode": 0, "OOMKilled": False}  # fmt: skip
                 nets = {n: {} for n in c.get("networks", ())}
-                return httpx.Response(200, json={"Id": name, "Name": name, "State": state,
+                return httpx.Response(200, json={"Id": name, "Name": f"/{name}", "State": state,
+                                                 "Config": {"Env": c["config"].get("Env", [])},
                                                  "NetworkSettings": {"Networks": nets}})  # fmt: skip
+            elif action == "archive":
+                import io
+                import tarfile
+
+                content = (c.get("files") or {}).get(request.url.params["path"])
+                if content is None:
+                    return httpx.Response(404, json={"message": "Could not find the file"})
+                buf = io.BytesIO()
+                with tarfile.open(fileobj=buf, mode="w") as tar:
+                    info = tarfile.TarInfo("root.crt")
+                    info.size = len(content)
+                    tar.addfile(info, io.BytesIO(content))
+                return httpx.Response(200, content=buf.getvalue())
             return httpx.Response(204)
         if path == "/images/json":
             return httpx.Response(200, json=self.dangling)

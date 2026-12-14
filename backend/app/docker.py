@@ -182,6 +182,24 @@ class Docker:
         )
         return demux(resp.content)
 
+    async def read_file(self, name: str, path: str, limit: int = 1 << 20) -> str | None:
+        """A small text file from inside a container (None if it isn't there)."""
+        import io
+        import tarfile
+
+        try:
+            resp = await self._request("GET", f"/containers/{name}/archive", params={"path": path})
+        except DockerError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        with tarfile.open(fileobj=io.BytesIO(resp.content)) as tar:
+            member = next((m for m in tar.getmembers() if m.isfile()), None)
+            if member is None or member.size > limit:
+                return None
+            f = tar.extractfile(member)
+            return f.read().decode("utf-8", "replace") if f else None
+
     # ------------------------------------------------------------- networks, volumes
 
     async def ensure_network(self, name: str) -> None:

@@ -120,6 +120,13 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
   return (
     <div className="page">
       <h1>Apps</h1>
+      {apps.gateway && window.location.protocol === "http:" && apps.gateway.names.includes(window.location.hostname.toLowerCase()) && (
+        <p className="muted small">
+          HTTPS is on:{" "}
+          <a href={`https://${window.location.hostname}:${apps.gateway.hub_port}${window.location.pathname}`}>open the hub over HTTPS</a>{" "}
+          (apps open over HTTPS either way).
+        </p>
+      )}
       {apps.docker_error && (
         <div className="card notice-card">
           <strong className="warn">Can't reach Docker.</strong>
@@ -163,6 +170,7 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
                 onLogs={() => setLogsFor(a)}
                 onUninstall={() => void uninstall(a)}
                 onError={onError}
+                gateway={apps.gateway ?? null}
               />
             ))}
             {pending.map((p) => (
@@ -285,7 +293,9 @@ function InstalledCard({
   onLogs,
   onUninstall,
   onError,
+  gateway,
 }: {
+  gateway: { hub_port: number; names: string[] } | null;
   api: Api;
   app: InstalledApp;
   admin: boolean;
@@ -298,12 +308,14 @@ function InstalledCard({
   const running = app.state === "running";
   const busy = !!app.job && !app.job.done;
   const variant = app.variants.find((v) => v.id === app.variant);
-  // Open over HTTPS when the hub page itself is, and the app serves it too.
+  const host = window.location.hostname;
+  // The HTTPS gateway, when it's on and has a certificate for the address this page is on.
+  const gatewayUrl =
+    gateway && app.gateway_port && gateway.names.includes(host.toLowerCase()) ? `https://${host}:${app.gateway_port}` : null;
+  // Else open over HTTPS when the hub page itself is, and the app serves it too.
   const secure = window.location.protocol === "https:" && app.https_host_port;
-  const url = secure
-    ? `https://${window.location.hostname}:${app.https_host_port}`
-    : `http://${window.location.hostname}:${app.host_port}`;
-  const httpsUrl = app.https_host_port ? `https://${window.location.hostname}:${app.https_host_port}` : null;
+  const url = gatewayUrl ?? (secure ? `https://${host}:${app.https_host_port}` : `http://${host}:${app.host_port}`);
+  const httpsUrl = !gatewayUrl && app.https_host_port ? `https://${host}:${app.https_host_port}` : null;
 
   async function openSignedIn(base: string) {
     // Open the tab now (a popup opened after an await gets blocked), then sign in.
@@ -312,7 +324,9 @@ function InstalledCard({
       const { identity, key } = await api.signIn(app.id);
       const signIn = identity ? `amy-id=${encodeURIComponent(identity)}` : `amy-key=${encodeURIComponent(key ?? "")}`;
       // The hub's address too, so the app can follow your theme from here.
-      const target = `${base}/#${signIn}&amy-hub=${encodeURIComponent(window.location.origin)}`;
+      // An HTTPS app can't fetch from a plain-HTTP hub, so give it the hub's HTTPS address then.
+      const hub = base.startsWith("https:") && gateway?.hub_port ? `https://${host}:${gateway.hub_port}` : window.location.origin;
+      const target = `${base}/#${signIn}&amy-hub=${encodeURIComponent(hub)}`;
       if (tab) tab.location.href = target;
       else window.location.href = target;
     } catch (e) {

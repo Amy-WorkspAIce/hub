@@ -27,8 +27,10 @@ answers with CORS only to pages on the same host name, that is, apps on the same
 answer is cached, so the next load paints in your theme straight away. An app the hub has never
 opened, or one run without a hub, keeps its own dark/light setting.
 
-Apps served over HTTPS (the AI Platform's port 8443) can't fetch from a hub on plain HTTP; they
-keep the theme they cached over HTTP.
+Apps served over HTTPS can't fetch from a hub on plain HTTP. With **Settings → HTTPS** on, Open
+hands apps the hub's HTTPS address, so they follow your theme over HTTPS too (cookies are shared
+across ports of the same host, so you're already signed in there). Otherwise apps on HTTPS (such
+as the AI Platform's own port 8443) keep the theme they cached over HTTP.
 
 ## 2. Name, logo and custom CSS (admins)
 

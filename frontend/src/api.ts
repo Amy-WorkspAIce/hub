@@ -76,6 +76,10 @@ export class Api {
   history = (id: string) => this.request<{ events: AppEvent[] }>(`/api/apps/${id}/history`);
   logs = (id: string) => this.request<{ logs: string }>(`/api/apps/${id}/logs?tail=300`);
   settings = () => this.request<HubSettings>("/api/settings");
+  gateway = () => this.request<GatewayStatus>("/api/gateway");
+  saveGateway = (body: { enabled: boolean; lan_names: string[]; tailscale_name: string }) =>
+    this.request<GatewayStatus>("/api/gateway", { method: "PUT", body: JSON.stringify(body) });
+  restartGateway = () => this.request<GatewayStatus>("/api/gateway/restart", { method: "POST" });
   appearanceChoices = () => this.request<AppearanceChoices>("/api/appearance/choices");
   ownTheme = () => this.request<OwnTheme>("/api/account/theme");
   saveOwnTheme = (theme: Partial<ThemeChoice>) =>
@@ -209,6 +213,8 @@ export type InstalledApp = {
   stopped_at?: string | null;
   job: Job | null;
   update_available: boolean;
+  /** Its HTTPS port on the gateway, when the gateway is on. */
+  gateway_port?: number | null;
   /** What the running app reports on its health check. */
   version?: string | null;
   installed_at: number;
@@ -221,6 +227,19 @@ export type AppsResponse = {
   docker_error: string | null;
   updates_checked_at: number | null;
   services: { ai: { url: string; source: string } | null };
+  /** The HTTPS gateway, when it's on: the hub's HTTPS port and the addresses with certificates. */
+  gateway?: { hub_port: number; names: string[] } | null;
+};
+
+export type GatewayStatus = {
+  enabled: boolean;
+  lan_names: string[];
+  tailscale_name: string;
+  ports: Record<string, number>;
+  state: string;
+  error: string | null;
+  warning: string | null;
+  hub_reachable: boolean;
 };
 
 export type SystemInfo = {

@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # to connect them to the AI Platform). Empty: found from the hostname, else "amy-hub".
     hub_container: str = ""
 
+    # Where the server's Tailscale socket is, for the HTTPS gateway's Tailscale certificates.
+    tailscale_socket: str = "/var/run/tailscale/tailscaled.sock"
+
     # Host directory for app data, e.g. /mnt/user/appdata/amy on Unraid: each app gets
     # <apps_dir>/<app id>. Empty: Docker named volumes (amy-<app id>-data).
     apps_dir: str = ""

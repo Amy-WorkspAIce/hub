@@ -51,6 +51,18 @@ docs (OpenAPI) are at `/docs` on a running hub.
 Themes, the suite name and logo, and custom CSS (`/api/theme`, `/api/account/theme`,
 `/api/settings/appearance`) are described in [customization.md](customization.md#api).
 
+## HTTPS gateway
+
+| Method | Path | Who | |
+|---|---|---|---|
+| GET | `/api/gateway` | admin | `{enabled, lan_names, tailscale_name, ports: {hub, <app id>: port}, state, error, warning, hub_reachable}` |
+| PUT | `/api/gateway` | admin | `{enabled, lan_names, tailscale_name}`: turn it on or off and set the addresses with certificates (400 for bad names). Recreates the gateway when something changed. |
+| POST | `/api/gateway/restart` | admin | Recreate the gateway container. |
+| GET | `/api/gateway/ca.crt` | anyone | The local CA's root certificate (PEM), once made; 404 before. |
+
+`GET /api/apps` includes `gateway: {hub_port, names}` (null when off) and each app's
+`gateway_port`.
+
 ## Service accounts
 
 Named accounts for bots, agents and scripts: one `amy_...` key for every app they may use. The

@@ -84,6 +84,21 @@ apps, the version each one runs, whether it's running, the install/update histor
 logs (anything that looks like a key is blanked out). It can't install, update, stop or change
 anything. The AI Platform (from v0.19) takes service accounts too, always read-only.
 
+## HTTPS
+
+**Settings → HTTPS** (v0.11) serves the hub and every app over HTTPS, each on its own port (the
+app's port + 1000, e.g. Tasks 8530 → 9530), so browsers allow the microphone and notifications.
+The hub runs a small gateway container (`amy-gateway`, Caddy) for it; apps don't change. Give it
+the addresses you open the suite by:
+
+- a **Tailscale name** (`tower.tail1234.ts.net`): real certificates from Tailscale, trusted by
+  every device on your tailnet. Needs Tailscale on the server (Unraid: the Tailscale plugin) with
+  MagicDNS and HTTPS certificates turned on in the Tailscale admin console;
+- **LAN addresses** (IP or host name): certificates from the gateway's own authority. Download
+  its certificate from the same page and install it once per device (steps are shown there).
+
+Open then uses HTTPS automatically. See ADR-0015 in the strategy repo for why it works this way.
+
 ## Themes and customization
 
 Each person picks a theme once in their hub account (dark, light or match system; six color
