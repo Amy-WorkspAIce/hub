@@ -79,6 +79,11 @@ app (Tasks: which projects) is set per app. Rotate or revoke from one page. With
 turned on, an agent can ask for an account itself: it makes its own key and sends it once, the
 hub stores only the hash, and the key starts working when an admin approves.
 
+An account can also be given **Hub (read status)** (v0.10): it may then read the installed
+apps, the version each one runs, whether it's running, the install/update history and recent
+logs (anything that looks like a key is blanked out). It can't install, update, stop or change
+anything. The AI Platform (from v0.19) takes service accounts too, always read-only.
+
 ## Themes and customization
 
 Each person picks a theme once in their hub account (dark, light or match system; six color

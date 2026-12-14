@@ -61,7 +61,7 @@ def test_admin_creates_rotates_and_revokes(hub, github, docker):
 
     listing = hub.get("/api/service-accounts", headers=AUTH).json()
     assert "key_hash" not in json.dumps(listing) and key not in json.dumps(listing)
-    assert [a["id"] for a in listing["apps"]] == ["tasks"]
+    assert [a["id"] for a in listing["apps"]] == ["hub", "tasks"]
 
     me = hub.get("/api/service-accounts/me", headers={"Authorization": f"Bearer {key}"}).json()
     assert me["status"] == "active" and me["apps"][0]["id"] == "tasks" and me["apps"][0]["port"]
@@ -139,3 +139,50 @@ def test_restarted_app_gets_its_accounts_again(hub, github):
     hub.post("/api/apps/tasks/restart", headers=AUTH)
     wait_for(lambda: any(c[0] == "PUT" for c in github.service_calls))
     assert github.service_calls[0][3]["name"] == "ci"
+
+
+def test_read_only_hub_status(hub, github, docker):
+    """AMY-115: an account given the hub reads its status (apps, versions, history, logs with
+    keys hidden) and can change nothing; one without it reads nothing."""
+    from app import routes
+
+    routes._VERSIONS.clear()
+    github.health_versions["tasks"] = "0.13.0"
+    r = hub.post("/api/service-accounts", headers=AUTH, json={
+        "name": "Watcher", "apps": {"hub": {}, "tasks": {}}})  # fmt: skip
+    assert r.status_code == 201, r.text
+    key, account = r.json()["key"], r.json()["account"]
+    assert {a["id"]: a["sync"]["ok"] for a in account["apps"]} == {"hub": True, "tasks": True}
+    assert [c[1] for c in github.service_calls] == ["tasks"]  # nothing is pushed for the hub
+    me = {"Authorization": f"Bearer {key}"}
+
+    apps = hub.get("/api/apps", headers=me)
+    assert apps.status_code == 200, apps.text
+    tasks = apps.json()["apps"][0]
+    assert tasks["id"] == "tasks" and tasks["version"] == "0.13.0" and tasks["state"] == "running"
+    assert "settings" not in tasks
+    assert (
+        "settings" in hub.get("/api/apps", headers=AUTH).json()["apps"][0]
+    )  # people still see them
+    assert hub.get("/api/system", headers=me).status_code == 200
+    assert hub.get("/api/apps/history", headers=me).status_code == 200
+    assert hub.get("/api/apps/tasks/history", headers=me).status_code == 200
+
+    docker.logs_text = (b"Your API key (shown once): amy-AbCdEfGhIjKlMnOpQrStUv\n"
+                        b"token=ghp_abcdefghijklmnopqrstuvwxyz123456 ok\nstarted on 8530\n")  # fmt: skip
+    logs = hub.get("/api/apps/tasks/logs", headers=me).json()["logs"]
+    assert "amy-AbCd" not in logs and "ghp_" not in logs and "[hidden]" in logs
+    assert "started on 8530" in logs
+    assert "amy-AbCd" in hub.get("/api/apps/tasks/logs", headers=AUTH).json()["logs"]
+
+    # Nothing that changes or reveals settings.
+    for method, path in [("POST", "/api/apps/tasks/stop"), ("POST", "/api/apps/update-all"),
+                         ("DELETE", "/api/apps/tasks"), ("GET", "/api/settings"),
+                         ("GET", "/api/apps/tasks/credentials"), ("GET", "/api/catalog"),
+                         ("GET", "/api/service-accounts"), ("POST", "/api/apps/check-updates")]:  # fmt: skip
+        assert hub.request(method, path, headers=me).status_code in (401, 403), (method, path)
+    assert docker.containers["amy-tasks"]["state"] == "running"
+
+    # Without the hub grant, the key reads nothing here.
+    hub.put(f"/api/service-accounts/{account['id']}", headers=AUTH, json={"apps": {"tasks": {}}})
+    assert hub.get("/api/apps", headers=me).status_code == 401

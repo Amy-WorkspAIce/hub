@@ -138,7 +138,8 @@ class FakeDocker:
             elif action == "stop":
                 c["state"] = "exited"
             elif action == "logs":
-                frame = b"\x01\x00\x00\x00" + (5).to_bytes(4, "big") + b"hello"
+                text = getattr(self, "logs_text", b"hello")
+                frame = b"\x01\x00\x00\x00" + len(text).to_bytes(4, "big") + text
                 return httpx.Response(200, content=frame)
             elif action == "json":
                 state = {"Status": c["state"], "Running": c["state"] == "running",
@@ -196,6 +197,7 @@ class FakeGitHub:
         self.ai_down = False
         # Apps' service account API: (method, host, account id, body, Authorization) per call.
         self.service_calls: list[tuple[str, str, str, dict | None, str | None]] = []
+        self.health_versions: dict[str, str] = {}  # app host -> version its /health reports
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -226,6 +228,8 @@ class FakeGitHub:
             if request.method == "DELETE":
                 return httpx.Response(204)
             return httpx.Response(200, json={"ok": True, "notes": []})
+        if host in self.health_versions and path == "/health":
+            return httpx.Response(200, json={"status": "ok", "version": self.health_versions[host]})
         if host != "api.github.com":
             base = f"{request.url.scheme}://{request.url.netloc.decode()}"
             if path == "/v1/models" and base in self.ai_platforms:

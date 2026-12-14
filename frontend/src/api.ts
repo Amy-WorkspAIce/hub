@@ -209,6 +209,8 @@ export type InstalledApp = {
   stopped_at?: string | null;
   job: Job | null;
   update_available: boolean;
+  /** What the running app reports on its health check. */
+  version?: string | null;
   installed_at: number;
   updated_at: number;
 };

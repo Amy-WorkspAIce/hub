@@ -238,6 +238,15 @@ function AccountForm({
                 <input type="checkbox" checked={!!grant} onChange={(e) => setGrant(app.id, e.target.checked ? {} : null)} /> {app.name}
               </label>
               {grant && app.id === "tasks" && <TasksGrant grant={grant} onChange={(g) => setGrant(app.id, g)} />}
+              {app.id === "hub" && <span className="muted small">Installed apps, versions, state, history and logs (keys hidden). Can't change anything.</span>}
+              {grant && app.id === "ai-platform" && (
+                <span className="sa-grant">
+                  <span className="muted small">Read-only: status, models, providers.</span>
+                  <label className="check small">
+                    <input type="checkbox" checked={!!grant.chats} onChange={(e) => setGrant(app.id, e.target.checked ? { chats: true } : {})} /> Also read chats and memory
+                  </label>
+                </span>
+              )}
             </div>
           );
         })}
@@ -284,6 +293,7 @@ function TasksGrant({ grant, onChange }: { grant: Record<string, unknown>; onCha
 
 function grantsLine(g: Record<string, unknown>): string {
   if (Array.isArray(g.projects) && g.projects.length) return `${(g.projects as string[]).join(", ")} (${g.role ?? "viewer"})`;
+  if (g.chats) return "with chats";
   return "";
 }
 

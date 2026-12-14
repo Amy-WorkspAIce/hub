@@ -324,6 +324,7 @@ function InstalledCard({
     <div className="card app-card">
       <div className="app-head">
         <strong>{app.name}</strong>
+        {app.version && <span className="muted small">v{app.version}</span>}
         <span className={`chip-status ${running ? "ok" : "off"}`}>{running ? "Running" : app.state === "missing" ? "Missing" : "Stopped"}</span>
         {variant && app.variants.length > 1 && <span className="tag">{variant.name}</span>}
         {admin && app.update_available && (

@@ -73,6 +73,7 @@ def create_app(
     app.include_router(routes.public)
     app.include_router(service_routes.bots)
     app.include_router(service_routes.admin)
+    app.include_router(routes.status)
     app.include_router(routes.router)
     app.include_router(routes.admin)
     app.include_router(auth_routes.public)

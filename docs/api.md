@@ -60,6 +60,12 @@ hub stores only the key's SHA-256 and pushes the account to each app whose manif
 "editor"}` (leave it `{}` to choose projects in Tasks). Accounts are pushed again when an app
 starts or updates, and on every update check.
 
+The hub itself is an "app" too (id `hub`, grants `{}`): such an account's key may GET
+`/api/system`, `/api/apps` (without settings; each running app's `version` included),
+`/api/apps/history`, `/api/apps/{id}/history` and `/api/apps/{id}/logs` (keys and tokens shown
+as `[hidden]`). Anything else answers 401/403. The AI Platform takes `{}` (read status, models,
+providers, connectors) or `{"chats": true}` (also conversations and memory), read-only.
+
 | Method | Path | Who | |
 |---|---|---|---|
 | GET | `/api/service-accounts` | admin | `{accounts, requests, apps, requests_enabled}`. Accounts carry each app's sync state. Never keys or hashes. |

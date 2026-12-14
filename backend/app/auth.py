@@ -243,6 +243,34 @@ def current_user(
     return user
 
 
+def _status_account(request: Request, credentials: HTTPAuthorizationCredentials | None):
+    """A service account given the hub's read-only status (see service_accounts.HUB)."""
+    if credentials is None or credentials.credentials == request.app.state.api_key:
+        return None
+    sa = getattr(request.app.state, "service_accounts", None)
+    account = sa.status_reader(credentials.credentials) if sa else None
+    if account is None:
+        return None
+    if request.method not in ("GET", "HEAD"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Service accounts can only read the hub.")
+    return User(id=f"service:{account['id']}", username=account["name"], role="status")
+
+
+def status_user(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
+) -> User:
+    """Anyone signed in, or a service account that may read the hub's status."""
+    return _status_account(request, credentials) or current_user(request, credentials)
+
+
+def status_admin(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
+) -> User:
+    """Admins, or a service account that may read the hub's status."""
+    found = _status_account(request, credentials)
+    return found or require_admin(current_user(request, credentials))
+
+
 def require_admin(user: User = Depends(current_user)) -> User:
     if not user.is_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can do that")

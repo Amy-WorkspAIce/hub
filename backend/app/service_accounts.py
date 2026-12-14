@@ -7,6 +7,10 @@ and optional grants for that app (Tasks: ``{"projects": ["AMY"], "role": "editor
 then accepts the key and credits what the account does to its name. What exactly it may
 touch inside an app (which projects, which documents) stays the app's business.
 
+**The hub itself** is one of the "apps" an account can have (id ``hub``): it may then read the
+hub's status: installed apps, versions, running state, history and logs (with anything that
+looks like a key blanked out). Never install, update, stop or change settings.
+
 **Requests** (off by default, Settings): a bot can ask for an account itself. It makes its
 own key, sends it once with the name and apps it wants, and polls ``GET
 /api/service-accounts/me`` with that key as its bearer token. The hub keeps only the hash, so
@@ -41,6 +45,12 @@ REQUEST_DAYS = 14
 # Requests per client address per window.
 MAX_REQUESTS = 5
 REQUEST_WINDOW = 600
+
+
+HUB = "hub"  # the hub's own read-only status, as an "app" an account can be given
+HUB_VIEW = {"id": HUB, "name": "Hub (read status)", "port": None, "installed": True,
+            "supported": True}  # fmt: skip
+HUB_NOTE = "Read-only: installed apps, versions, running state, history and logs."
 
 
 class ServiceAccountError(ValueError):
@@ -85,6 +95,9 @@ class ServiceAccounts:
         installed = self.store.apps()
         out = []
         for app_id in app_ids:
+            if app_id == HUB:
+                out.append(dict(HUB_VIEW))
+                continue
             app = installed.get(app_id)
             out.append(
                 {
@@ -127,7 +140,7 @@ class ServiceAccounts:
         return {
             "accounts": [self._public_account(a) for a in accounts],
             "requests": [self._public_request(r) for r in requests],
-            "apps": self._app_view(self.supported_apps()),
+            "apps": self._app_view([HUB, *self.supported_apps()]),
             "requests_enabled": self.requests_enabled(),
         }
 
@@ -161,7 +174,7 @@ class ServiceAccounts:
 
     def _check_apps(self, apps: dict[str, dict]) -> dict[str, dict]:
         supported = self.supported_apps()
-        unknown = [a for a in apps if a not in supported]
+        unknown = [a for a in apps if a not in supported and a != HUB]
         if unknown:
             raise ServiceAccountError(
                 "These apps don't take service accounts (or aren't installed): "
@@ -360,6 +373,16 @@ class ServiceAccounts:
         data = self.store.update(FILE, apply)
         return self._public_request(data["requests"][request_id])
 
+    def status_reader(self, key: str) -> dict | None:
+        """The account behind ``key`` if it may read the hub's status, else None."""
+        if not key.startswith(KEY_PREFIX):
+            return None
+        h = key_hash(key)
+        for a in self._data()["accounts"].values():
+            if secrets.compare_digest(a["key_hash"], h):
+                return a if HUB in a["apps"] else None
+        return None
+
     def me(self, key: str) -> dict | None:
         """What a key is: an account (with its apps), a request (and its status), or None."""
         if not key.startswith(KEY_PREFIX):
@@ -398,6 +421,8 @@ class ServiceAccounts:
         return app, base, key
 
     async def _push(self, app_id: str, account: dict) -> dict:
+        if app_id == HUB:  # nothing to send: the hub checks its own accounts
+            return {"ok": True, "error": None, "at": time.time(), "notes": [HUB_NOTE]}
         target = self._target(app_id)
         if target is None:
             why = "Not installed, or doesn't take service accounts"
@@ -432,6 +457,8 @@ class ServiceAccounts:
         return {"ok": True, "error": None, "at": time.time(), "notes": info.get("notes") or []}
 
     async def _remove_from(self, app_id: str, account_id: str) -> None:
+        if app_id == HUB:
+            return
         target = self._target(app_id)
         if target is None:
             return

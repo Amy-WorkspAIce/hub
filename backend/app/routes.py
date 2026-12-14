@@ -1,12 +1,16 @@
 """The hub's HTTP API. Everything under /api needs the hub's API key."""
 
+import asyncio
+import re
+import time
+
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app import __version__
 from app.apps import AppError, AppManager, Job
-from app.auth import API_USER, User, current_user, require_admin
+from app.auth import API_USER, User, current_user, require_admin, status_admin, status_user
 from app.catalog import Catalog, Discovery, GitHubError, token_info
 from app.docker import DockerError
 from app.store import InstalledApp, Store
@@ -16,6 +20,19 @@ public = APIRouter()
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 # Admins (or the API key): everything that changes the hub or reveals its settings.
 admin = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
+# Reading status: people as above, plus service accounts given the hub (read-only).
+status = APIRouter(prefix="/api")
+
+# What looks like a key or token, blanked out of logs shown to service accounts.
+SECRET = re.compile(
+    r"(amy[-_][kK]?-?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|hf_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]{10,}"
+    r"|(?i:(?:key|token|secret|password)[\"']?\s*[:=]\s*)[^\s\"',]{8,})"
+)
+
+
+def redact(text: str) -> str:
+    return SECRET.sub("[hidden]", text)
 
 
 @public.get("/health")
@@ -52,7 +69,7 @@ def _job(job: Job | None) -> dict | None:
 # ------------------------------------------------------------------ system
 
 
-@router.get("/system")
+@status.get("/system", dependencies=[Depends(status_user)])
 async def system(request: Request) -> dict:
     docker = request.app.state.docker
     try:
@@ -157,8 +174,42 @@ def _public_app(
     }
 
 
-@router.get("/apps")
-async def list_apps(request: Request) -> dict:
+_VERSIONS: dict[str, tuple[float, str | None]] = {}
+VERSION_TTL = 30
+
+
+async def _versions(manager: AppManager, installed: dict[str, InstalledApp], states: dict) -> dict:
+    """The version each running app reports on its health check (cached briefly)."""
+    if manager.http is None:
+        return {}
+    now = time.time()
+
+    async def one(app: InstalledApp) -> str | None:
+        cached = _VERSIONS.get(app.id)
+        if cached and now - cached[0] < VERSION_TTL:
+            return cached[1]
+        version = None
+        try:
+            url = f"http://{app.id}:{app.manifest.port}{app.manifest.health or '/health'}"
+            r = await manager.http.get(url, timeout=2)
+            body = r.json() if r.status_code == 200 else {}
+            version = (
+                str(body.get("version"))[:40]
+                if isinstance(body, dict) and body.get("version")
+                else None
+            )
+        except (httpx.HTTPError, ValueError):
+            version = None
+        _VERSIONS[app.id] = (now, version)
+        return version
+
+    running = [a for a in installed.values() if (states.get(a.id) or {}).get("state") == "running"]
+    found = await asyncio.gather(*(one(a) for a in running))
+    return {a.id: v for a, v in zip(running, found, strict=True)}
+
+
+@status.get("/apps")
+async def list_apps(request: Request, user: User = Depends(status_user)) -> dict:
     manager = _manager(request)
     try:
         states = await manager.status()
@@ -176,6 +227,12 @@ async def list_apps(request: Request) -> dict:
         for app_id, job in manager.jobs.items()
         if app_id not in installed and (not job.done or job.error)
     ]
+    versions = await _versions(manager, installed, states)
+    for a in apps:
+        a["version"] = versions.get(a["id"])
+    if user.role == "status":  # a service account: state and versions, not settings
+        for a in apps:
+            a.pop("settings", None)
     ai = manager.service("ai", installed)
     return {
         "apps": apps,
@@ -224,12 +281,12 @@ async def update_all(request: Request) -> dict:
     return {"queued": await manager.update_all(manifests)}
 
 
-@admin.get("/apps/history")
+@status.get("/apps/history", dependencies=[Depends(status_admin)])
 async def all_history(request: Request, limit: int = 100) -> dict:
     return {"events": _manager(request).history(None, min(limit, 300))}
 
 
-@admin.get("/apps/{app_id}/history")
+@status.get("/apps/{app_id}/history", dependencies=[Depends(status_admin)])
 async def app_history(request: Request, app_id: str, limit: int = 50) -> dict:
     return {"events": _manager(request).history(app_id, min(limit, 300))}
 
@@ -295,15 +352,17 @@ async def sign_in(request: Request, app_id: str, user: User = Depends(current_us
         raise HTTPException(400, str(exc)) from exc
 
 
-@admin.get("/apps/{app_id}/logs")
-async def logs(request: Request, app_id: str, tail: int = 200) -> dict:
+@status.get("/apps/{app_id}/logs")
+async def logs(
+    request: Request, app_id: str, tail: int = 200, user: User = Depends(status_admin)
+) -> dict:
     try:
         text = await _manager(request).logs(app_id, max(1, min(tail, 2000)))
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
     except DockerError as exc:
         raise HTTPException(502, str(exc)) from exc
-    return {"logs": text}
+    return {"logs": redact(text) if user.role == "status" else text}
 
 
 # ------------------------------------------------------------------ settings
