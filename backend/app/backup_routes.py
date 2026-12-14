@@ -84,3 +84,30 @@ async def delete(request: Request, set_id: str) -> None:
         _b(request).delete(set_id)
     except BackupError as exc:
         raise _fail(exc) from None
+
+
+class GitHubSettings(BaseModel):
+    enabled: bool
+    repo: str = ""
+    apps: list[str] = []
+    token: str | None = None  # None keeps the saved one
+
+
+@admin.put("/github")
+async def configure_github(request: Request, body: GitHubSettings) -> dict:
+    """Copy to GitHub: on or off, which private repo, which apps, and the token."""
+    from app.github_copy import CopyError
+
+    try:
+        _b(request).github.configure(body.enabled, body.repo, body.apps, body.token)
+    except CopyError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return _b(request).status()
+
+
+@admin.post("/github/run", status_code=202)
+async def copy_to_github(request: Request) -> dict:
+    try:
+        return _b(request).copy_to_github()
+    except BackupError as exc:
+        raise _fail(exc) from None

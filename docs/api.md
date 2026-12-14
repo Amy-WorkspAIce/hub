@@ -73,6 +73,8 @@ Themes, the suite name and logo, and custom CSS (`/api/theme`, `/api/account/the
 | GET | `/api/backups/{id}/{app}.tar.gz` | admin | Download one app's (or `hub`) archive. |
 | POST | `/api/backups/{id}/restore/{app}` | admin | Restore an app (it restarts), or `hub` (applied when the hub restarts: `restart_hub: true`). |
 | DELETE | `/api/backups/{id}` | admin | Delete a backup. |
+| PUT | `/api/backups/github` | admin | Copy to GitHub: `{enabled, repo: "owner/name", apps: [ids], token?}` (token omitted keeps the saved one; never returned). |
+| POST | `/api/backups/github/run` | admin | Copy now (202); the result shows in `GET /api/backups` as `github.last`. |
 | GET | `/api/backups/export` | admin | Every app's export in one zip, a folder per app, plus `export.json`. |
 
 Every app (amy-common 0.2) serves `GET /api/backup`, `POST /api/backup/restore` and

@@ -86,6 +86,9 @@ export class Api {
   backUpNow = () => this.request<BackupStatus>("/api/backups/run", { method: "POST" });
   restoreBackup = (setId: string, appId: string) =>
     this.request<{ ok: boolean; restart_hub?: boolean }>(`/api/backups/${setId}/restore/${appId}`, { method: "POST" });
+  saveGitHubCopy = (body: { enabled: boolean; repo: string; apps: string[]; token?: string }) =>
+    this.request<BackupStatus>("/api/backups/github", { method: "PUT", body: JSON.stringify(body) });
+  copyToGitHub = () => this.request<BackupStatus>("/api/backups/github/run", { method: "POST" });
   deleteBackup = (setId: string) => this.request<void>(`/api/backups/${setId}`, { method: "DELETE" });
   appearanceChoices = () => this.request<AppearanceChoices>("/api/appearance/choices");
   ownTheme = () => this.request<OwnTheme>("/api/account/theme");
@@ -304,4 +307,11 @@ export type BackupStatus = {
   free_bytes: number | null;
   running: { id: string; done: number; total: number; current: string } | null;
   backups: BackupSet[];
+  github: {
+    enabled: boolean;
+    repo: string;
+    apps: string[];
+    token_set: boolean;
+    last?: { ok: boolean; at: number; error?: string; changed?: boolean; files?: number; apps?: Record<string, string> } | null;
+  };
 };

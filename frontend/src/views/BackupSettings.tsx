@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Api, BackupSet, BackupStatus } from "../api";
+import { GitHubCopy } from "./GitHubCopy";
 
 function size(bytes: number | null | undefined): string {
   if (bytes == null) return "";
@@ -142,6 +143,8 @@ export function BackupSettings({ api, onError }: { api: Api; onError: (e: unknow
         {message && <p className="notice small">{message}</p>}
         {error && <p className="error small">{error}</p>}
       </form>
+
+      <GitHubCopy api={api} status={status} onChange={() => void load()} />
 
       {status.backups.length > 0 && (
         <ul className="backup-list">

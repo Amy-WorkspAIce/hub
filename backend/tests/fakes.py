@@ -222,6 +222,8 @@ class FakeGitHub:
         self.restores: list[tuple[str, bytes, str | None]] = []
         self.exports: dict[str, bytes] = {}
         self.old_apps: set[str] = set()  # hosts on versions without backups: 404
+        # A private repo for Copy to GitHub (AMY-64): a tiny in-memory git.
+        self.git = FakeGit("alex/amy-copy")
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -274,6 +276,10 @@ class FakeGitHub:
         authed = request.headers.get("Authorization") == f"Bearer {self.TOKEN}"
         if request.headers.get("Authorization") and not authed:
             return httpx.Response(401, json={"message": "Bad credentials"})
+        if path.startswith(f"/repos/{self.git.full}"):
+            if not authed:
+                return httpx.Response(404, json={"message": "Not Found"})
+            return self.git.handle(request, path.removeprefix(f"/repos/{self.git.full}"))
         if path == "/user":
             return httpx.Response(
                 200, json={"login": "alex"}, headers={"x-oauth-scopes": "repo, read:packages"}
@@ -286,4 +292,80 @@ class FakeGitHub:
             if repo is None or (repo["private"] and not authed) or full not in self.manifests:
                 return httpx.Response(404, json={"message": "Not Found"})
             return httpx.Response(200, json=self.manifests[full])
+        return httpx.Response(404, json={"message": "Not Found"})
+
+
+class FakeGit:
+    """Just enough of GitHub's repo + Git Data API for Copy to GitHub."""
+
+    def __init__(self, full: str):
+        self.full = full
+        self.private = True
+        self.blobs: dict[str, bytes] = {}
+        self.trees: dict[str, dict[str, str]] = {}  # tree sha -> {path: blob sha}
+        self.commits: dict[str, dict] = {}  # sha -> {tree, parents, message}
+        self.head: str | None = None  # an empty repo until the first commit
+        self.blob_uploads = 0
+
+    def files(self) -> dict[str, bytes]:
+        if self.head is None:
+            return {}
+        tree = self.trees[self.commits[self.head]["tree"]]
+        return {p: self.blobs[s] for p, s in tree.items()}
+
+    @staticmethod
+    def _sha(text: str) -> str:
+        import hashlib
+
+        return hashlib.sha1(text.encode()).hexdigest()  # noqa: S324 - a fake
+
+    def _tree(self, entries: dict[str, str]) -> str:
+        sha = self._sha(json.dumps(sorted(entries.items())))
+        self.trees[sha] = entries
+        return sha
+
+    def _commit(self, tree: str, parents: list[str], message: str) -> str:
+        sha = self._sha(f"{tree}{parents}{message}{len(self.commits)}")
+        self.commits[sha] = {"tree": tree, "parents": parents, "message": message}
+        return sha
+
+    def handle(self, request: httpx.Request, path: str) -> httpx.Response:
+        import base64
+
+        from app.github_copy import git_sha
+
+        m, body = request.method, json.loads(request.content) if request.content else {}
+        if path == "" and m == "GET":
+            return httpx.Response(200, json={"private": self.private, "default_branch": "main"})
+        if path == "/git/ref/heads/main":
+            if self.head is None:
+                return httpx.Response(409, json={"message": "Git Repository is empty."})
+            return httpx.Response(200, json={"object": {"sha": self.head}})
+        if path == "/contents/README.md" and m == "PUT":
+            data = base64.b64decode(body["content"])
+            self.blobs[git_sha(data)] = data
+            self.head = self._commit(self._tree({"README.md": git_sha(data)}), [], body["message"])
+            return httpx.Response(201, json={})
+        if path.startswith("/git/commits/") and m == "GET":
+            c = self.commits[path.rsplit("/", 1)[1]]
+            return httpx.Response(200, json={"tree": {"sha": c["tree"]}})
+        if path.startswith("/git/trees/") and m == "GET":
+            sha = path.rsplit("/", 1)[1].split("?")[0]
+            tree = [{"path": p, "type": "blob", "sha": s} for p, s in self.trees[sha].items()]
+            return httpx.Response(200, json={"tree": tree})
+        if path == "/git/blobs" and m == "POST":
+            data = base64.b64decode(body["content"])
+            self.blobs[git_sha(data)] = data
+            self.blob_uploads += 1
+            return httpx.Response(201, json={"sha": git_sha(data)})
+        if path == "/git/trees" and m == "POST":
+            entries = {e["path"]: e["sha"] for e in body["tree"]}
+            assert all(s in self.blobs for s in entries.values())
+            return httpx.Response(201, json={"sha": self._tree(entries)})
+        if path == "/git/commits" and m == "POST":
+            sha = self._commit(body["tree"], body["parents"], body["message"])
+            return httpx.Response(201, json={"sha": sha})
+        if path == "/git/refs/heads/main" and m == "PATCH":
+            self.head = body["sha"]
+            return httpx.Response(200, json={})
         return httpx.Response(404, json={"message": "Not Found"})

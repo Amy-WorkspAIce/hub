@@ -32,6 +32,7 @@ from amy_common.backup import snapshot, stage_restore
 
 from app.apps import AppManager
 from app.config import Settings
+from app.github_copy import CopyError, GitHubCopy
 from app.store import InstalledApp, Store
 
 log = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ class Backups:
         self.apps = apps
         self.running: asyncio.Task | None = None
         self.progress: dict | None = None
+        self.github = GitHubCopy(store, apps.http, self.export_app)
 
     # ---- settings ----
 
@@ -109,6 +111,7 @@ class Backups:
             "free_bytes": free,
             "running": self.progress,
             "backups": self.sets(),
+            "github": self.github.public(),
         }
 
     def file(self, set_id: str, name: str) -> Path:
@@ -160,7 +163,33 @@ class Backups:
             self.store.update_settings(backups=self.config() | {"last_run": meta["at"]})
             self.prune()
         log.info("Backup %s: %s", set_id, "ok" if meta["ok"] else "with errors")
+        if self.github.config()["enabled"]:
+            self.progress = {"id": set_id, "done": len(apps) + 1, "total": len(apps) + 1,
+                             "current": "github"}  # fmt: skip
+            try:
+                result = await self.github.copy(self.store.apps())
+                if not result["ok"]:
+                    log.warning("GitHub copy failed: %s", result["error"])
+            finally:
+                self.progress = None
         return meta
+
+    def copy_to_github(self) -> dict:
+        """Copy to GitHub now, without a backup."""
+        if self.running and not self.running.done():
+            raise BackupError("A backup or copy is already running.", 409)
+        if not self.github.config()["enabled"]:
+            raise BackupError("Turn on Copy to GitHub first.")
+
+        async def go():
+            self.progress = {"id": "", "done": 0, "total": 1, "current": "github"}
+            try:
+                await self.github.copy(self.store.apps())
+            finally:
+                self.progress = None
+
+        self.running = asyncio.create_task(go())
+        return self.status()
 
     async def _hub(self, folder: Path) -> dict:
         exclude = [self.root.relative_to(self.settings.data_dir).as_posix()] if (
@@ -260,6 +289,24 @@ class Backups:
         return {"ok": True, "backup": resp.json().get("backup")}
 
     # ---- export ----
+
+    async def export_app(self, app: InstalledApp) -> bytes:
+        """One app's export zip (raises CopyError with a readable reason)."""
+        target = self._target(app)
+        if target is None:
+            raise CopyError("the hub doesn't have its key")
+        base, key = target
+        try:
+            resp = await self.apps.http.get(
+                f"{base}/api/export", headers={"Authorization": f"Bearer {key}"}, timeout=TIMEOUT
+            )
+        except httpx.HTTPError as exc:
+            raise CopyError(f"couldn't reach it: {exc}") from None
+        if resp.status_code == 404:
+            raise CopyError("this version can't export yet: update it")
+        if resp.status_code >= 400:
+            raise CopyError(f"{resp.status_code}: {resp.text[:200]}")
+        return resp.content
 
     async def export_all(self) -> Path:
         """Every app's export in one zip, a folder per app."""

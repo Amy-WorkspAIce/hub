@@ -214,3 +214,6 @@ textarea.code-input { width: 100%; font: var(--type-code); margin: var(--space-2
 .backup-apps { width: 100%; margin: 0.5rem 0; border-collapse: collapse; }
 .backup-apps td { padding: 0.25rem 0.5rem 0.25rem 0; vertical-align: top; }
 .backup-apps td:last-child { text-align: right; white-space: nowrap; }
+.github-copy { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border, rgba(127, 127, 127, 0.2)); }
+.github-copy summary { cursor: pointer; }
+.app-picks { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }

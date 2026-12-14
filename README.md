@@ -110,7 +110,13 @@ folder), and restarts it. **Export everything** downloads every app's content in
 
 Backups go to `<data>/backups` unless `AMY_BACKUP_DIR` says otherwise. Point that at a folder
 on another disk (map an Unraid share into the hub), or download backups now and then: a
-backup on the same disk doesn't survive losing that disk. Apps need v0.4 (Docs), v0.3
+backup on the same disk doesn't survive losing that disk.
+
+**Copy to GitHub** (v0.13, optional, off by default) commits the chosen apps' exports to a
+private GitHub repo after each backup: a readable off-site copy with history, no keys or
+passwords, and no raw database tables. It needs a fine-grained token with only
+*Contents: Read and write* on that one repo; public repos are refused. Only changed files
+are uploaded. Apps need v0.4 (Docs), v0.3
 (Sheets, Slides), v0.14 (Tasks), v0.8 (Tavern) or v0.20 (AI Platform) or newer.
 
 ## Themes and customization
