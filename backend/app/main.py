@@ -6,15 +6,25 @@ import logging
 from contextlib import asynccontextmanager
 
 import httpx
+from amy_common.backup import apply_pending_restore
 from fastapi import FastAPI
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import __version__, appearance_routes, auth_routes, gateway_routes, routes, service_routes
+from app import (
+    __version__,
+    appearance_routes,
+    auth_routes,
+    backup_routes,
+    gateway_routes,
+    routes,
+    service_routes,
+)
 from app.appearance import Appearance
 from app.apps import AppManager
 from app.auth import Accounts
+from app.backups import Backups
 from app.catalog import Discovery
 from app.config import Settings, get_settings
 from app.docker import Docker
@@ -42,8 +52,9 @@ def create_app(
         )
         watcher = asyncio.create_task(_watch_apps(app))
         joiner = asyncio.create_task(_join_network(app))
+        backer = asyncio.create_task(_back_up_daily(app))
         yield
-        for task in (checker, watcher, joiner):
+        for task in (checker, watcher, joiner, backer):
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -51,6 +62,10 @@ def create_app(
         await app.state.docker.close()
         await app.state.http.aclose()
 
+    # A hub restore staged from Settings > Backups is swapped in before the data is read.
+    restored = apply_pending_restore(settings.data_dir, exclude=["backups"])
+    if restored:
+        logging.getLogger(__name__).info("Restored the hub's data from a backup")
     app = FastAPI(title="Amy-WorkspAIce Hub", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.api_key = load_or_create_api_key(settings)
@@ -62,6 +77,7 @@ def create_app(
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
     app.state.service_accounts = ServiceAccounts(app.state.store, app.state.apps)
     app.state.gateway = Gateway(settings, app.state.docker, app.state.store, app.state.apps)
+    app.state.backups = Backups(settings, app.state.store, app.state.apps)
     app.state.discovery = Discovery(
         app.state.http,
         settings.github_org,
@@ -77,6 +93,7 @@ def create_app(
     app.include_router(service_routes.admin)
     app.include_router(gateway_routes.public)
     app.include_router(gateway_routes.admin)
+    app.include_router(backup_routes.admin)
     app.include_router(routes.status)
     app.include_router(routes.router)
     app.include_router(routes.admin)
@@ -98,6 +115,19 @@ async def _join_network(app: FastAPI) -> None:
             await app.state.gateway.apply()  # e.g. after the hub's own update
     except Exception:  # noqa: BLE001 - the hub still works without it, just can't connect apps
         logging.getLogger(__name__).exception("Couldn't join the suite network")
+
+
+async def _back_up_daily(app: FastAPI) -> None:
+    """Every few minutes, start the daily backup once it's due (Settings > Backups)."""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            backups = app.state.backups
+            if backups.due() and not (backups.running and not backups.running.done()):
+                backups.start()
+        except Exception:  # noqa: BLE001 - a failed check must never stop the loop
+            logging.getLogger(__name__).exception("Backup check failed")
+        await asyncio.sleep(300)
 
 
 async def _check_updates_regularly(app: FastAPI) -> None:

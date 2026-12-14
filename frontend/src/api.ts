@@ -80,6 +80,13 @@ export class Api {
   saveGateway = (body: { enabled: boolean; lan_names: string[]; tailscale_name: string }) =>
     this.request<GatewayStatus>("/api/gateway", { method: "PUT", body: JSON.stringify(body) });
   restartGateway = () => this.request<GatewayStatus>("/api/gateway/restart", { method: "POST" });
+  backups = () => this.request<BackupStatus>("/api/backups");
+  saveBackups = (body: { enabled: boolean; hour: number; keep: number }) =>
+    this.request<BackupStatus>("/api/backups", { method: "PUT", body: JSON.stringify(body) });
+  backUpNow = () => this.request<BackupStatus>("/api/backups/run", { method: "POST" });
+  restoreBackup = (setId: string, appId: string) =>
+    this.request<{ ok: boolean; restart_hub?: boolean }>(`/api/backups/${setId}/restore/${appId}`, { method: "POST" });
+  deleteBackup = (setId: string) => this.request<void>(`/api/backups/${setId}`, { method: "DELETE" });
   appearanceChoices = () => this.request<AppearanceChoices>("/api/appearance/choices");
   ownTheme = () => this.request<OwnTheme>("/api/account/theme");
   saveOwnTheme = (theme: Partial<ThemeChoice>) =>
@@ -274,4 +281,27 @@ export type SuiteAppearance = {
   logo: boolean;
   logo_version: number;
   css: Record<string, string>;
+};
+
+export type BackupResult = { ok: boolean; error?: string; size?: number; version?: string };
+export type BackupSet = {
+  id: string;
+  at: number;
+  finished_at?: number;
+  ok?: boolean;
+  unfinished?: boolean;
+  size: number;
+  files: Record<string, number>;
+  apps: Record<string, BackupResult>;
+};
+export type BackupStatus = {
+  enabled: boolean;
+  hour: number;
+  keep: number;
+  last_run?: number;
+  folder: string;
+  in_data_volume: boolean;
+  free_bytes: number | null;
+  running: { id: string; done: number; total: number; current: string } | null;
+  backups: BackupSet[];
 };

@@ -63,6 +63,21 @@ Themes, the suite name and logo, and custom CSS (`/api/theme`, `/api/account/the
 `GET /api/apps` includes `gateway: {hub_port, names}` (null when off) and each app's
 `gateway_port`.
 
+## Backups
+
+| Method | Path | Who | |
+|---|---|---|---|
+| GET | `/api/backups` | admin | `{enabled, hour, keep, folder, in_data_volume, free_bytes, running, backups: [{id, at, ok, size, files, apps: {id: {ok, size, error}}}]}` |
+| PUT | `/api/backups` | admin | `{enabled, hour (0-23), keep (1-365)}` |
+| POST | `/api/backups/run` | admin | Start a backup now (202; 409 when one is running). |
+| GET | `/api/backups/{id}/{app}.tar.gz` | admin | Download one app's (or `hub`) archive. |
+| POST | `/api/backups/{id}/restore/{app}` | admin | Restore an app (it restarts), or `hub` (applied when the hub restarts: `restart_hub: true`). |
+| DELETE | `/api/backups/{id}` | admin | Delete a backup. |
+| GET | `/api/backups/export` | admin | Every app's export in one zip, a folder per app, plus `export.json`. |
+
+Every app (amy-common 0.2) serves `GET /api/backup`, `POST /api/backup/restore` and
+`GET /api/export` under its own key only.
+
 ## Service accounts
 
 Named accounts for bots, agents and scripts: one `amy_...` key for every app they may use. The

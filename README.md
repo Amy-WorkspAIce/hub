@@ -99,6 +99,20 @@ the addresses you open the suite by:
 
 Open then uses HTTPS automatically. See ADR-0015 in the strategy repo for why it works this way.
 
+## Backups
+
+**Settings → Backups** (v0.12) backs up every app and the hub itself, daily at the hour you
+choose or on demand, keeping the newest few. Each app packs its own data (databases copied
+safely while running, files, keys); AI models are left out and download again. Restore puts
+one app back as it was, keeping what it had since aside (`.restore-previous` in its data
+folder), and restarts it. **Export everything** downloads every app's content in open formats
+(Markdown, CSV, Word, Excel, PowerPoint, JSON), with no keys or passwords.
+
+Backups go to `<data>/backups` unless `AMY_BACKUP_DIR` says otherwise. Point that at a folder
+on another disk (map an Unraid share into the hub), or download backups now and then: a
+backup on the same disk doesn't survive losing that disk. Apps need v0.4 (Docs), v0.3
+(Sheets, Slides), v0.14 (Tasks), v0.8 (Tavern) or v0.20 (AI Platform) or newer.
+
 ## Themes and customization
 
 Each person picks a theme once in their hub account (dark, light or match system; six color

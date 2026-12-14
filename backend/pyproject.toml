@@ -1,6 +1,6 @@
 [project]
 name = "amy-hub"
-version = "0.11.0"
+version = "0.12.0"
 description = "Amy-WorkspAIce hub: install, connect and launch the suite's apps."
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.11"
@@ -9,6 +9,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "pydantic-settings>=2.4",
     "httpx>=0.27",
+    "amy-common @ https://github.com/Amy-WorkspAIce/common/archive/refs/tags/v0.2.1.tar.gz",
 ]
 
 [project.optional-dependencies]
@@ -20,6 +21,9 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # amy-common is pinned to a GitHub release
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]

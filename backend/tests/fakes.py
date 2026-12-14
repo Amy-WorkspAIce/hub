@@ -217,6 +217,11 @@ class FakeGitHub:
         # Apps' service account API: (method, host, account id, body, Authorization) per call.
         self.service_calls: list[tuple[str, str, str, dict | None, str | None]] = []
         self.health_versions: dict[str, str] = {}  # app host -> version its /health reports
+        # Apps' backup API (AMY-63): host -> archive it returns; restores received; export zips.
+        self.backups: dict[str, bytes] = {}
+        self.restores: list[tuple[str, bytes, str | None]] = []
+        self.exports: dict[str, bytes] = {}
+        self.old_apps: set[str] = set()  # hosts on versions without backups: 404
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -247,6 +252,15 @@ class FakeGitHub:
             if request.method == "DELETE":
                 return httpx.Response(204)
             return httpx.Response(200, json={"ok": True, "notes": []})
+        if path in ("/api/backup", "/api/export") and host in self.old_apps:
+            return httpx.Response(404, json={"detail": "Not Found"})
+        if path == "/api/backup" and host in self.backups:
+            return httpx.Response(200, content=self.backups[host])
+        if path == "/api/backup/restore" and host in self.backups:
+            self.restores.append((host, request.read(), request.headers.get("Authorization")))
+            return httpx.Response(200, json={"staged": True, "backup": {"app": host}})
+        if path == "/api/export" and host in self.exports:
+            return httpx.Response(200, content=self.exports[host])
         if host in self.health_versions and path == "/health":
             return httpx.Response(200, json={"status": "ok", "version": self.health_versions[host]})
         if host != "api.github.com":

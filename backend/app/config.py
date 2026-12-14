@@ -12,6 +12,9 @@ class Settings(BaseSettings):
 
     # Where the hub keeps its state (installed apps, settings, secrets). Map to a volume.
     data_dir: Path = Path("/data")
+    # Where backups go (Settings > Backups). Empty: <data_dir>/backups. Better on another
+    # disk: map a folder (e.g. an Unraid share) into the hub and point this at it.
+    backup_dir: Path | None = None
 
     # API key for the hub's /api. Auto-generated into data_dir if unset.
     api_key: str | None = None
