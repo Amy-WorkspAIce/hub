@@ -174,3 +174,12 @@ button.update-ready { border-color: var(--solar); color: var(--solar); }
 .key-shown { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); border-color: var(--cyan, var(--line-strong)); }
 .key-shown code { word-break: break-all; user-select: all; }
 .tag.warn { color: var(--warning); }
+
+/* ---- phones ---- */
+/* Page titles and their buttons share a row on wide screens; on narrow ones the buttons move under the title. */
+.section-head { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  /* iPhone Safari zooms the whole page into any text field smaller than 16px when it gets focus. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.cell-input), textarea:not(.s-field), select { font-size: 16px; }
+}
+@media (max-width: 700px) { .history li { grid-template-columns: 1fr; gap: 0; padding: 6px 0; } }
