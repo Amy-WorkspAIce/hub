@@ -76,6 +76,17 @@ export class Api {
   history = (id: string) => this.request<{ events: AppEvent[] }>(`/api/apps/${id}/history`);
   logs = (id: string) => this.request<{ logs: string }>(`/api/apps/${id}/logs?tail=300`);
   settings = () => this.request<HubSettings>("/api/settings");
+  appearanceChoices = () => this.request<AppearanceChoices>("/api/appearance/choices");
+  ownTheme = () => this.request<OwnTheme>("/api/account/theme");
+  saveOwnTheme = (theme: Partial<ThemeChoice>) =>
+    this.request<OwnTheme>("/api/account/theme", { method: "PUT", body: JSON.stringify(theme) });
+  appearance = () => this.request<SuiteAppearance>("/api/settings/appearance");
+  saveAppearance = (body: { default?: ThemeChoice; name?: string; clear_name?: boolean; css?: Record<string, string> }) =>
+    this.request<SuiteAppearance>("/api/settings/appearance", { method: "PUT", body: JSON.stringify(body) });
+  /** The file itself is the body; the hub checks it's a PNG, JPEG, WebP or SVG. */
+  uploadLogo = (file: File) =>
+    this.request<SuiteAppearance>("/api/settings/appearance/logo", { method: "PUT", body: file, headers: { "Content-Type": "application/octet-stream" } });
+  deleteLogo = () => this.request<SuiteAppearance>("/api/settings/appearance/logo", { method: "DELETE" });
   saveGithubToken = (token: string) =>
     this.request<HubSettings>("/api/settings/github", { method: "PUT", body: JSON.stringify({ token }) });
   clearGithubToken = () => this.request<HubSettings>("/api/settings/github", { method: "DELETE" });
@@ -226,3 +237,20 @@ export type HubSettings = {
 
 /** Something that happened to an app: it stopped, went missing, was repaired... */
 export type AppEvent = { at: number; app: string; kind: string; detail: string };
+
+export type ThemeChoice = { mode: "dark" | "light" | "system"; accent: string; contrast: "normal" | "high"; font: "brand" | "system" };
+export type AppearanceChoices = {
+  modes: string[];
+  accents: { id: string; label: string; dark: [string, string]; light: [string, string] }[];
+  contrasts: string[];
+  fonts: string[];
+};
+/** Your own picks (missing = follow the suite default) and the defaults. */
+export type OwnTheme = { own: Partial<ThemeChoice>; default: ThemeChoice };
+export type SuiteAppearance = {
+  default: ThemeChoice;
+  name: string | null;
+  logo: boolean;
+  logo_version: number;
+  css: Record<string, string>;
+};

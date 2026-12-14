@@ -11,7 +11,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import __version__, auth_routes, routes, service_routes
+from app import __version__, appearance_routes, auth_routes, routes, service_routes
+from app.appearance import Appearance
 from app.apps import AppManager
 from app.auth import Accounts
 from app.catalog import Discovery
@@ -56,6 +57,7 @@ def create_app(
     app.state.docker = docker or Docker(settings.docker_host)
     app.state.store = Store(settings.data_dir)
     app.state.accounts = Accounts(app.state.store)
+    app.state.appearance = Appearance(app.state.store, settings.data_dir)
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
     app.state.service_accounts = ServiceAccounts(app.state.store, app.state.apps)
     app.state.discovery = Discovery(
@@ -75,6 +77,9 @@ def create_app(
     app.include_router(routes.admin)
     app.include_router(auth_routes.public)
     app.include_router(auth_routes.users)
+    app.include_router(appearance_routes.public)
+    app.include_router(appearance_routes.mine)
+    app.include_router(appearance_routes.admin)
     _mount_frontend(app, settings)
     return app
 

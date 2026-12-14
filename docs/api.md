@@ -48,6 +48,9 @@ docs (OpenAPI) are at `/docs` on a running hub.
 | PUT/DELETE | `/api/settings/github` | admin | `{token}`: a GitHub token (only needed for private apps or higher rate limits). |
 | PUT/DELETE | `/api/settings/ai` | admin | `{url, key}`: connect an AI Platform the hub didn't install. |
 
+Themes, the suite name and logo, and custom CSS (`/api/theme`, `/api/account/theme`,
+`/api/settings/appearance`) are described in [customization.md](customization.md#api).
+
 ## Service accounts
 
 Named accounts for bots, agents and scripts: one `amy_...` key for every app they may use. The

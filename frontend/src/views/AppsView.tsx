@@ -310,7 +310,9 @@ function InstalledCard({
     const tab = window.open("about:blank", "_blank");
     try {
       const { identity, key } = await api.signIn(app.id);
-      const target = identity ? `${base}/#amy-id=${encodeURIComponent(identity)}` : `${base}/#amy-key=${encodeURIComponent(key ?? "")}`;
+      const signIn = identity ? `amy-id=${encodeURIComponent(identity)}` : `amy-key=${encodeURIComponent(key ?? "")}`;
+      // The hub's address too, so the app can follow your theme from here.
+      const target = `${base}/#${signIn}&amy-hub=${encodeURIComponent(window.location.origin)}`;
       if (tab) tab.location.href = target;
       else window.location.href = target;
     } catch (e) {

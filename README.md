@@ -79,6 +79,14 @@ app (Tasks: which projects) is set per app. Rotate or revoke from one page. With
 turned on, an agent can ask for an account itself: it makes its own key and sends it once, the
 hub stores only the hash, and the key starts working when an admin approves.
 
+## Themes and customization
+
+Each person picks a theme once in their hub account (dark, light or match system; six color
+schemes, all contrast-checked; high contrast; the brand font or their device's) and every app
+follows it. Admins set the defaults, the suite's name and logo, and custom CSS for every app
+or one. You can also serve your own frontend for any app. See
+[docs/customization.md](docs/customization.md).
+
 ## API
 
 The web page is built on the hub's HTTP API, open to scripts with the hub API key: see

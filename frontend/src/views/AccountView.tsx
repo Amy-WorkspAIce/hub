@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { getPref, setPref, type Api, type User } from "../api";
+import type { Api, User } from "../api";
+import { OwnTheme } from "./Appearance";
 
 type Props = { api: Api; user: User; onError: (e: unknown) => void };
-type Theme = "dark" | "light" | "system";
 
 /** Your own account: change password, appearance. */
 export function AccountView({ api, user, onError }: Props) {
@@ -10,14 +10,6 @@ export function AccountView({ api, user, onError }: Props) {
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [message, setMessage] = useState("");
-  const [theme, setTheme] = useState<Theme>(() => (getPref("theme") as Theme) || "dark");
-
-  const choose = (t: Theme) => {
-    setTheme(t);
-    setPref("theme", t);
-    if (t === "system") document.documentElement.removeAttribute("data-theme");
-    else document.documentElement.setAttribute("data-theme", t);
-  };
 
   return (
     <div className="page settings">
@@ -61,13 +53,7 @@ export function AccountView({ api, user, onError }: Props) {
 
       <section className="card setting">
         <h2>Appearance</h2>
-        <div className="segmented" role="radiogroup" aria-label="Theme">
-          {(["dark", "light", "system"] as Theme[]).map((t) => (
-            <button key={t} role="radio" aria-checked={theme === t} className={theme === t ? "active" : ""} onClick={() => choose(t)}>
-              {t === "system" ? "Match system" : t[0].toUpperCase() + t.slice(1)}
-            </button>
-          ))}
-        </div>
+        <OwnTheme api={api} onError={onError} />
       </section>
     </div>
   );

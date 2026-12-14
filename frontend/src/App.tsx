@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Api, AuthError, type User } from "./api";
 import { Icon } from "./icons";
+import { useSuiteTheme } from "./suite/theme";
 import { AccountView } from "./views/AccountView";
 import { AppsView } from "./views/AppsView";
 import { ServiceAccountsView } from "./views/ServiceAccountsView";
@@ -12,7 +13,8 @@ type View = "apps" | "users" | "service-accounts" | "settings" | "account";
 export function App() {
   const api = useMemo(() => new Api(), []);
   const [auth, setAuth] = useState<{ setupRequired: boolean; user: User | null } | null>(null);
-  const [view, setView] = useState<View>("apps");
+  // Apps link to /account ("Change your theme in the hub"); other pages open on Apps.
+  const [view, setView] = useState<View>(() => (window.location.pathname === "/account" ? "account" : "apps"));
   const [error, setError] = useState("");
   const [version, setVersion] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -64,6 +66,7 @@ export function App() {
   if (!user) return <LoginForm api={api} onDone={(u) => setAuth({ setupRequired: false, user: u })} />;
 
   const go = (v: View) => {
+    if (window.location.pathname !== "/") history.replaceState(null, "", "/");
     setView(v);
     setMenuOpen(false);
     setError("");
@@ -218,8 +221,18 @@ function LoginForm({ api, onDone }: { api: Api; onDone: (u: User) => void }) {
   );
 }
 
-/** The brand lockup; the light-ground version shows in the light theme. */
+/** The brand lockup (the light-ground version shows in the light theme), or the suite's own
+ * logo and name when an admin set them. */
 function Logo() {
+  const suite = useSuiteTheme();
+  if (suite?.brand.logo || suite?.brand.name) {
+    return (
+      <span className="brand-custom">
+        {suite.brand.logo && <img className="brand-logo custom" src={suite.brand.logo} alt={suite.brand.name ?? "Logo"} />}
+        {suite.brand.name && !suite.brand.logo && <span className="brand-name">{suite.brand.name}</span>}
+      </span>
+    );
+  }
   return (
     <>
       <img className="brand-logo on-dark" src="/brand/amy-workspaice-lockup.svg" alt="Amy-WorkspAIce" />

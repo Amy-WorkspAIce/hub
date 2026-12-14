@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Api, HubSettings, SystemInfo } from "../api";
+import { SuiteAppearanceSettings } from "./Appearance";
 
 type Props = { api: Api; onError: (e: unknown) => void };
 
@@ -19,6 +20,7 @@ export function SettingsView({ api, onError }: Props) {
       <h1>Settings</h1>
       <GitHub api={api} settings={settings} onChange={setSettings} />
       <ExternalAi api={api} settings={settings} onChange={setSettings} />
+      <SuiteAppearanceSettings api={api} onError={onError} />
 
       <section className="card setting">
         <h2>System</h2>

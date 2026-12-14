@@ -183,3 +183,27 @@ button.update-ready { border-color: var(--solar); color: var(--solar); }
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.cell-input), textarea:not(.s-field), select { font-size: 16px; }
 }
 @media (max-width: 700px) { .history li { grid-template-columns: 1fr; gap: 0; padding: 6px 0; } }
+
+/* ---- appearance ---- */
+.brand-custom { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.brand-logo.custom { display: block; max-height: 28px; max-width: 180px; object-fit: contain; }
+.brand-name { font: var(--type-h2); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-picker { display: flex; flex-direction: column; gap: var(--space-3); margin: var(--space-3) 0; }
+.theme-row { display: flex; flex-direction: column; gap: var(--space-1); }
+.theme-row .segmented { flex-wrap: wrap; }
+.label-text { font: var(--type-label); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--ink-muted); }
+.swatches { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.swatch { flex-direction: column; align-items: flex-start; gap: var(--space-1); min-width: 120px; background: var(--night-100); }
+.swatch.active { border-color: var(--magenta); box-shadow: var(--glow-magenta); }
+.swatch-dots { display: flex; gap: 3px; }
+.swatch-dots i { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line); }
+.swatch-name { font-size: 13px; }
+.setting h3 { font: var(--type-body-strong); margin: var(--space-4) 0 var(--space-1); }
+label.button.file-button {
+  display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; color: var(--ink); background: var(--night-200);
+  border: 1px solid var(--line-strong); padding: var(--space-2) var(--space-3); font-weight: 600;
+}
+label.button.file-button:hover { background: var(--night-300); }
+textarea.code-input { width: 100%; font: var(--type-code); margin: var(--space-2) 0; resize: vertical; }
+.token-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: var(--space-2) 0; }
+.token-row input { flex: 1; min-width: 200px; }

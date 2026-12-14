@@ -149,6 +149,7 @@ async def edit_user(request: Request, user_id: str, body: UserEdit) -> dict:
 async def delete_user(request: Request, user_id: str) -> None:
     try:
         _accounts(request).delete(user_id)
+        request.app.state.appearance.forget(user_id)
     except KeyError:
         raise HTTPException(404, "No such user") from None
     except ValueError as exc:
