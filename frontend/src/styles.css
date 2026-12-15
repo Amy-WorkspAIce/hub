@@ -217,3 +217,11 @@ textarea.code-input { width: 100%; font: var(--type-code); margin: var(--space-2
 .github-copy { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border, rgba(127, 127, 127, 0.2)); }
 .github-copy summary { cursor: pointer; }
 .app-picks { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+
+/* Scopes on the service account form (AMY-116) */
+.sa-scopes { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px 22px; flex-basis: 100%; }
+.sa-presets { display: flex; flex-wrap: wrap; gap: 12px; }
+.sa-scope-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 12px; }
+.sa-scope-group > .muted { grid-column: 1 / -1; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
+.sa-scopes label.write::after { content: "change"; margin-left: 6px; font-size: 10px; padding: 0 4px; border: 1px solid currentColor; opacity: .6; }
+.sa-scopes code { font-size: 11px; }

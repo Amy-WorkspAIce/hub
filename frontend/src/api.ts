@@ -126,7 +126,10 @@ export class Api {
 /** Per app: what the account may do there (Tasks: {projects: ["AMY"], role: "editor"}); {} leaves it to the app. */
 export type Grants = Record<string, Record<string, unknown>>;
 
-export type ServiceApp = { id: string; name: string; port: number | null; installed: boolean; supported: boolean };
+/** Something a service account can be given in an app (its manifest's scopes, AMY-116). */
+export type ScopeInfo = { id: string; label: string; description: string; write: boolean };
+
+export type ServiceApp = { id: string; name: string; port: number | null; installed: boolean; supported: boolean; scopes?: ScopeInfo[] };
 
 export type SyncState = { ok: boolean; error: string | null; at: number; notes?: string[] };
 

@@ -7,9 +7,13 @@ and optional grants for that app (Tasks: ``{"projects": ["AMY"], "role": "editor
 then accepts the key and credits what the account does to its name. What exactly it may
 touch inside an app (which projects, which documents) stays the app's business.
 
-**The hub itself** is one of the "apps" an account can have (id ``hub``): it may then read the
-hub's status: installed apps, versions, running state, history and logs (with anything that
-looks like a key blanked out). Never install, update, stop or change settings.
+**Scopes** (AMY-116): each app lists what an account can be given (manifest ``scopes``, like
+``tasks:read``), and the account's grants for the app hold the chosen ones
+(``{"scopes": [...]}``). The app refuses everything else, naming the scope it would need.
+
+**The hub itself** is one of the "apps" an account can have (id ``hub``), with scopes of its own
+(app.scopes): status, logs (anything like a key blanked out), history, the catalog, settings,
+and managing apps. People, keys, backups and service accounts are never among them.
 
 **Requests** (off by default, Settings): a bot can ask for an account itself. It makes its
 own key, sends it once with the name and apps it wants, and polls ``GET
@@ -47,16 +51,24 @@ MAX_REQUESTS = 5
 REQUEST_WINDOW = 600
 
 
-HUB = "hub"  # the hub's own read-only status, as an "app" an account can be given
-HUB_VIEW = {"id": HUB, "name": "Hub (read status)", "port": None, "installed": True,
-            "supported": True}  # fmt: skip
-HUB_NOTE = "Read-only: installed apps, versions, running state, history and logs."
+HUB = "hub"  # the hub itself, as an "app" an account can be given (scopes in app.scopes)
+HUB_VIEW = {"id": HUB, "name": "Hub", "port": None, "installed": True, "supported": True}
 
 
 class ServiceAccountError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
         self.status = status
+
+
+def _granted(app_id: str, grants: dict | None) -> list[str] | None:
+    """The scopes an account has in an app (None: the app decides from older grants)."""
+    if app_id == HUB:
+        from app.scopes import hub_scopes
+
+        return hub_scopes(grants)
+    scopes = (grants or {}).get("scopes")
+    return list(scopes) if scopes is not None else None
 
 
 def key_hash(key: str) -> str:
@@ -96,7 +108,9 @@ class ServiceAccounts:
         out = []
         for app_id in app_ids:
             if app_id == HUB:
-                out.append(dict(HUB_VIEW))
+                from app.scopes import SCOPES
+
+                out.append(HUB_VIEW | {"scopes": SCOPES.manifest()})
                 continue
             app = installed.get(app_id)
             out.append(
@@ -106,6 +120,7 @@ class ServiceAccounts:
                     "port": app.host_port if app else None,
                     "installed": app is not None,
                     "supported": bool(app and app.manifest.service_accounts),
+                    "scopes": [s.model_dump() for s in app.manifest.scopes] if app else [],
                 }
             )
         return out
@@ -180,7 +195,15 @@ class ServiceAccounts:
                 "These apps don't take service accounts (or aren't installed): "
                 + ", ".join(unknown)
             )
-        return {a: dict(g or {}) for a, g in apps.items()}
+        out = {}
+        for a, g in apps.items():
+            g = dict(g or {})
+            if "scopes" in g:
+                if not isinstance(g["scopes"], list) or len(g["scopes"]) > 100:
+                    raise ServiceAccountError('Scopes are a list, like ["tasks:read"].')
+                g["scopes"] = sorted({str(s)[:60] for s in g["scopes"]})
+            out[a] = g
+        return out
 
     @staticmethod
     def _key_in_use(data: dict, h: str) -> bool:
@@ -373,8 +396,8 @@ class ServiceAccounts:
         data = self.store.update(FILE, apply)
         return self._public_request(data["requests"][request_id])
 
-    def status_reader(self, key: str) -> dict | None:
-        """The account behind ``key`` if it may read the hub's status, else None."""
+    def hub_account(self, key: str) -> dict | None:
+        """The account behind ``key`` if it was given the hub, else None."""
         if not key.startswith(KEY_PREFIX):
             return None
         h = key_hash(key)
@@ -398,6 +421,7 @@ class ServiceAccounts:
                 "description": view["description"],
                 "apps": [
                     {k: v for k, v in a.items() if k in ("id", "name", "port", "grants", "sync")}
+                    | {"scopes": _granted(a["id"], a["grants"])}
                     for a in view["apps"]
                 ],
             }
@@ -422,7 +446,13 @@ class ServiceAccounts:
 
     async def _push(self, app_id: str, account: dict) -> dict:
         if app_id == HUB:  # nothing to send: the hub checks its own accounts
-            return {"ok": True, "error": None, "at": time.time(), "notes": [HUB_NOTE]}
+            from app.scopes import SCOPES
+
+            wanted = (account["apps"].get(HUB) or {}).get("scopes")
+            unknown = SCOPES.known(wanted)[1] if wanted is not None else []
+            granted = ", ".join(_granted(HUB, account["apps"].get(HUB))) or "nothing"
+            notes = [f"The hub has no scope {s}" for s in unknown] + [f"Hub: {granted}."]
+            return {"ok": True, "error": None, "at": time.time(), "notes": notes}
         target = self._target(app_id)
         if target is None:
             why = "Not installed, or doesn't take service accounts"

@@ -67,7 +67,8 @@ class User:
 
     @property
     def is_admin(self) -> bool:
-        return self.role == "admin"
+        # A service account got here only through its scopes (app.scopes): what it may do.
+        return self.role in ("admin", "service")
 
     def public(self) -> dict:
         return {"id": self.id, "username": self.username, "role": self.role}
@@ -231,6 +232,9 @@ def current_user(
             credentials.credentials.encode(), request.app.state.api_key.encode()
         ):
             return API_USER
+        account = _service_account(request, credentials)
+        if account is not None:
+            return account
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Invalid API key", headers={"WWW-Authenticate": "Bearer"}
         )
@@ -243,32 +247,30 @@ def current_user(
     return user
 
 
-def _status_account(request: Request, credentials: HTTPAuthorizationCredentials | None):
-    """A service account given the hub's read-only status (see service_accounts.HUB)."""
-    if credentials is None or credentials.credentials == request.app.state.api_key:
+def _service_account(request: Request, credentials: HTTPAuthorizationCredentials | None):
+    """A service account given the hub (see service_accounts.HUB), if the route's scope is
+    among its scopes (else 403, naming the scope)."""
+    if credentials is None:
         return None
     sa = getattr(request.app.state, "service_accounts", None)
-    account = sa.status_reader(credentials.credentials) if sa else None
+    account = sa.hub_account(credentials.credentials) if sa else None
     if account is None:
         return None
-    if request.method not in ("GET", "HEAD"):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Service accounts can only read the hub.")
-    return User(id=f"service:{account['id']}", username=account["name"], role="status")
+    from app.scopes import SCOPES, hub_scopes
+
+    request.state.scopes = frozenset(hub_scopes(account["apps"].get("hub")))
+    SCOPES.check(request)
+    return User(id=f"service:{account['id']}", username=account["name"], role="service")
 
 
-def status_user(
-    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
-) -> User:
-    """Anyone signed in, or a service account that may read the hub's status."""
-    return _status_account(request, credentials) or current_user(request, credentials)
+def status_user(user: User = Depends(current_user)) -> User:
+    """Anyone signed in, or a service account with the route's scope."""
+    return user
 
 
-def status_admin(
-    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
-) -> User:
-    """Admins, or a service account that may read the hub's status."""
-    found = _status_account(request, credentials)
-    return found or require_admin(current_user(request, credentials))
+def status_admin(user: User = Depends(current_user)) -> User:
+    """Admins, or a service account with the route's scope."""
+    return require_admin(user)
 
 
 def require_admin(user: User = Depends(current_user)) -> User:

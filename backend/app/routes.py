@@ -230,7 +230,7 @@ async def list_apps(request: Request, user: User = Depends(status_user)) -> dict
     versions = await _versions(manager, installed, states)
     for a in apps:
         a["version"] = versions.get(a["id"])
-    if user.role == "status":  # a service account: state and versions, not settings
+    if user.role == "service":  # a service account: state and versions, not settings
         for a in apps:
             a.pop("settings", None)
     gateway = request.app.state.gateway
@@ -368,7 +368,7 @@ async def logs(
         raise HTTPException(400, str(exc)) from exc
     except DockerError as exc:
         raise HTTPException(502, str(exc)) from exc
-    return {"logs": redact(text) if user.role == "status" else text}
+    return {"logs": redact(text) if user.role == "service" else text}
 
 
 # ------------------------------------------------------------------ settings

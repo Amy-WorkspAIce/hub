@@ -186,3 +186,38 @@ def test_read_only_hub_status(hub, github, docker):
     # Without the hub grant, the key reads nothing here.
     hub.put(f"/api/service-accounts/{account['id']}", headers=AUTH, json={"apps": {"tasks": {}}})
     assert hub.get("/api/apps", headers=me).status_code == 401
+
+
+def test_scopes(hub, github, docker):
+    """AMY-116: every hub route has a scope; accounts get the hub scopes an admin ticked, and
+    apps get their scopes pushed in the grants."""
+    from app.scopes import SCOPES
+
+    assert SCOPES.uncovered(hub.app) == []
+    listing = hub.get("/api/service-accounts", headers=AUTH).json()
+    hub_view = next(a for a in listing["apps"] if a["id"] == "hub")
+    assert {s["id"] for s in hub_view["scopes"]} >= {"status:read", "apps:write"}
+
+    r = hub.post("/api/service-accounts", headers=AUTH, json={
+        "name": "Operator", "apps": {
+            "hub": {"scopes": ["status:read", "apps:write", "fly:read"]},
+            "tasks": {"projects": ["AMY"], "role": "editor", "scopes": ["tasks:read"]}}})  # fmt: skip
+    assert r.status_code == 201, r.text
+    key, account = r.json()["key"], r.json()["account"]
+    hub_sync = next(a for a in account["apps"] if a["id"] == "hub")["sync"]
+    assert "The hub has no scope fly:read" in hub_sync["notes"]
+    pushed = github.service_calls[-1]
+    assert pushed[1] == "tasks" and pushed[3]["grants"]["scopes"] == ["tasks:read"]
+    me = {"Authorization": f"Bearer {key}"}
+
+    assert hub.get("/api/apps", headers=me).status_code == 200
+    r = hub.get("/api/apps/history", headers=me)
+    assert r.status_code == 403 and "history:read" in r.json()["detail"]
+    assert hub.post("/api/apps/tasks/restart", headers=me).status_code not in (401, 403)
+    for method, path in [("GET", "/api/users"), ("GET", "/api/service-accounts"),
+                         ("GET", "/api/apps/tasks/credentials"), ("GET", "/api/backups")]:  # fmt: skip
+        assert hub.request(method, path, headers=me).status_code == 403, (method, path)
+
+    mine = hub.get("/api/service-accounts/me", headers=me).json()
+    scopes = {a["id"]: a["scopes"] for a in mine["apps"]}
+    assert scopes == {"hub": ["apps:write", "status:read"], "tasks": ["tasks:read"]}

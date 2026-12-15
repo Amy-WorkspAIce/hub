@@ -79,10 +79,21 @@ app (Tasks: which projects) is set per app. Rotate or revoke from one page. With
 turned on, an agent can ask for an account itself: it makes its own key and sends it once, the
 hub stores only the hash, and the key starts working when an admin approves.
 
-An account can also be given **Hub (read status)** (v0.10): it may then read the installed
-apps, the version each one runs, whether it's running, the install/update history and recent
-logs (anything that looks like a key is blanked out). It can't install, update, stop or change
-anything. The AI Platform (from v0.19) takes service accounts too, always read-only.
+**Scopes** (v0.14): each app lists everything an account can be given (its manifest's
+`scopes`, like `tasks:read` or `models:write`), and the account form shows them per app as a
+checklist, grouped into reads and changes, with presets (*Read everything*, *Read and write*,
+*Custom*). Tasks keeps its project picker alongside. The chosen scopes go to the app as
+`grants: {"scopes": [...]}`; the app refuses the rest, naming the scope it would need, and
+reports scopes it doesn't know in the sync notes. Making or showing keys, tokens, users,
+backups and service accounts is never grantable, in any app. Requests can ask for scopes
+(`amy.py request --app tasks:AMY:editor:tasks:read,tasks:write`), and an admin can **Review** a
+request, trim what it asks for, and approve. `GET /api/service-accounts/me` lists the scopes
+each app gave the key.
+
+The **hub** is one of the apps an account can be given, with scopes of its own: status, logs
+(anything that looks like a key blanked out), history, the catalog and settings to read, and
+managing apps or appearance to change. Accounts from before scopes keep what they could do:
+read status, history and logs here, and the reads the AI Platform allowed.
 
 ## HTTPS
 

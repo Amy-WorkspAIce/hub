@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Api, Grants, ServiceAccount, ServiceAccountsResponse, ServiceApp } from "../api";
+import type { Api, Grants, ScopeInfo, ServiceAccount, ServiceAccountRequest, ServiceAccountsResponse, ServiceApp } from "../api";
 import { Icon } from "../icons";
 
 type Props = { api: Api; onError: (e: unknown) => void };
@@ -8,6 +8,7 @@ type Props = { api: Api; onError: (e: unknown) => void };
 export function ServiceAccountsView({ api, onError }: Props) {
   const [data, setData] = useState<ServiceAccountsResponse | null>(null);
   const [editing, setEditing] = useState<ServiceAccount | "new" | null>(null);
+  const [reviewing, setReviewing] = useState<ServiceAccountRequest | null>(null);
   const [shown, setShown] = useState<{ name: string; key: string } | null>(null);
 
   const load = useCallback(() => {
@@ -67,8 +68,11 @@ export function ServiceAccountsView({ api, onError }: Props) {
                   </div>
                 </div>
                 <span className="row-actions">
-                  <button className="secondary" onClick={() => void act(() => api.approveRequest(r.id))}>
-                    Approve
+                  <button className="secondary" onClick={() => setReviewing(r)} title="See exactly what it asks for, trim it, then approve">
+                    Review
+                  </button>
+                  <button className="link small" onClick={() => void act(() => api.approveRequest(r.id))}>
+                    Approve as asked
                   </button>
                   <button className="link small danger" onClick={() => void act(() => api.denyRequest(r.id))}>
                     Deny
@@ -78,6 +82,20 @@ export function ServiceAccountsView({ api, onError }: Props) {
             ))}
           </section>
         </>
+      )}
+
+      {reviewing && (
+        <AccountForm
+          apps={data.apps}
+          account={reviewing}
+          approving
+          onCancel={() => setReviewing(null)}
+          onSave={async (_name, _description, apps) => {
+            await api.approveRequest(reviewing.id, apps);
+            setReviewing(null);
+            load();
+          }}
+        />
       )}
 
       <div className="section-head">
@@ -188,11 +206,13 @@ export function ServiceAccountsView({ api, onError }: Props) {
 function AccountForm({
   apps,
   account,
+  approving,
   onSave,
   onCancel,
 }: {
   apps: ServiceApp[];
-  account: ServiceAccount | null;
+  account: ServiceAccount | ServiceAccountRequest | null;
+  approving?: boolean;
   onSave: (name: string, description: string, apps: Grants) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -226,7 +246,7 @@ function AccountForm({
         }
       }}
     >
-      <strong>{account ? `Edit ${account.name}` : "New service account"}</strong>
+      <strong>{approving ? `Approve ${account?.name}: what it may use` : account ? `Edit ${account.name}` : "New service account"}</strong>
       {!account && <input autoFocus placeholder="Name, e.g. Claude or CI" value={name} onChange={(e) => setName(e.target.value)} />}
       <input placeholder="What it's for (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
       <div className="sa-app-picks">
@@ -235,11 +255,19 @@ function AccountForm({
           return (
             <div key={app.id} className="sa-pick">
               <label className="check">
-                <input type="checkbox" checked={!!grant} onChange={(e) => setGrant(app.id, e.target.checked ? {} : null)} /> {app.name}
+                <input
+                  type="checkbox"
+                  checked={!!grant}
+                  onChange={(e) => setGrant(app.id, e.target.checked ? (app.scopes?.length ? { scopes: reads(app.scopes) } : {}) : null)}
+                />{" "}
+                {app.name}
               </label>
               {grant && app.id === "tasks" && <TasksGrant grant={grant} onChange={(g) => setGrant(app.id, g)} />}
-              {app.id === "hub" && <span className="muted small">Installed apps, versions, state, history and logs (keys hidden). Can't change anything.</span>}
-              {grant && app.id === "ai-platform" && (
+              {grant && !!app.scopes?.length && <ScopeGrant scopes={app.scopes} grant={grant} onChange={(g) => setGrant(app.id, g)} />}
+              {grant && !app.scopes?.length && app.supported && (
+                <span className="muted small">This version of {app.name} has no scopes yet: update it to choose what the account may do.</span>
+              )}
+              {grant && app.id === "ai-platform" && !app.scopes?.length && (
                 <span className="sa-grant">
                   <span className="muted small">Read-only: status, models, providers.</span>
                   <label className="check small">
@@ -254,13 +282,58 @@ function AccountForm({
       {error && <p className="error small">{error}</p>}
       <div className="row-actions">
         <button className="primary" disabled={busy || (!account && !name.trim())}>
-          {account ? "Save" : "Create and show key"}
+          {approving ? "Approve" : account ? "Save" : "Create and show key"}
         </button>
         <button type="button" className="link small" onClick={onCancel}>
           Cancel
         </button>
       </div>
     </form>
+  );
+}
+
+const reads = (scopes: ScopeInfo[]) => scopes.filter((s) => !s.write).map((s) => s.id);
+
+/** What the account may do in one app (AMY-116): presets, then a checklist of its scopes. Write scopes are marked as changes. */
+function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: Record<string, unknown>; onChange: (g: Record<string, unknown>) => void }) {
+  // Older grants without scopes: the app keeps what it allowed before; show them unticked until chosen.
+  const chosen = new Set(Array.isArray(grant.scopes) ? (grant.scopes as string[]) : []);
+  const all = scopes.map((s) => s.id);
+  const readIds = reads(scopes);
+  const set = (ids: string[]) => onChange({ ...grant, scopes: ids });
+  const same = (ids: string[]) => ids.length === chosen.size && ids.every((i) => chosen.has(i));
+  const preset = !Array.isArray(grant.scopes) ? "older" : same(readIds) ? "read" : same(all) ? "all" : "custom";
+  const group = (write: boolean) => scopes.filter((s) => s.write === write);
+  return (
+    <div className="sa-scopes">
+      <div className="sa-presets" role="radiogroup" aria-label="Presets">
+        <label className="check small">
+          <input type="radio" checked={preset === "read"} onChange={() => set(readIds)} /> Read everything
+        </label>
+        <label className="check small">
+          <input type="radio" checked={preset === "all"} onChange={() => set(all)} /> Read and write
+        </label>
+        <label className="check small">
+          <input type="radio" checked={preset === "custom" || preset === "older"} onChange={() => set([...chosen])} /> Custom
+        </label>
+      </div>
+      {preset === "older" && <p className="muted small">Set before scopes: it keeps what it could do then until you pick.</p>}
+      {[false, true].map((write) => (
+        <div key={String(write)} className="sa-scope-group">
+          <span className="muted small">{write ? "Changes" : "Read"}</span>
+          {group(write).map((s) => (
+            <label key={s.id} className={`check small ${write ? "write" : ""}`} title={s.description}>
+              <input
+                type="checkbox"
+                checked={chosen.has(s.id)}
+                onChange={(e) => set(e.target.checked ? [...chosen, s.id] : [...chosen].filter((x) => x !== s.id))}
+              />{" "}
+              {s.label} <code className="muted">{s.id}</code>
+            </label>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -271,7 +344,8 @@ function TasksGrant({ grant, onChange }: { grant: Record<string, unknown>; onCha
   const role = (grant.role as string) || "editor";
   const apply = (t: string, r: string) => {
     const keys = t.split(/[\s,]+/).map((k) => k.trim().toUpperCase()).filter(Boolean);
-    onChange(keys.length ? { projects: keys, role: r } : {});
+    const rest = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== "projects" && k !== "role"));
+    onChange(keys.length ? { ...rest, projects: keys, role: r } : rest);
   };
   return (
     <span className="sa-grant">
@@ -292,9 +366,13 @@ function TasksGrant({ grant, onChange }: { grant: Record<string, unknown>; onCha
 }
 
 function grantsLine(g: Record<string, unknown>): string {
-  if (Array.isArray(g.projects) && g.projects.length) return `${(g.projects as string[]).join(", ")} (${g.role ?? "viewer"})`;
-  if (g.chats) return "with chats";
-  return "";
+  const parts: string[] = [];
+  if (Array.isArray(g.projects) && g.projects.length) parts.push(`${(g.projects as string[]).join(", ")} (${g.role ?? "viewer"})`);
+  if (Array.isArray(g.scopes)) {
+    const s = g.scopes as string[];
+    parts.push(s.length === 0 ? "no scopes" : s.length <= 3 ? s.join(", ") : `${s.length} scopes`);
+  } else if (g.chats) parts.push("with chats");
+  return parts.join(" · ");
 }
 
 function appsLine(apps: { name: string; grants: Record<string, unknown> }[]): string {
