@@ -85,6 +85,9 @@ export class Api {
   updateAll = () => this.request<{ queued: string[] }>("/api/apps/update-all", { method: "POST" });
   history = (id: string) => this.request<{ events: AppEvent[] }>(`/api/apps/${id}/history`);
   logs = (id: string) => this.request<{ logs: string }>(`/api/apps/${id}/logs?tail=300`);
+  customization = (id: string) => this.request<Customization>(`/api/apps/${id}/customize`);
+  customize = (id: string, body: { features?: Record<string, boolean>; own_frontend?: boolean }) =>
+    this.request<Customization>(`/api/apps/${id}/customize`, { method: "PUT", body: JSON.stringify(body) });
   settings = () => this.request<HubSettings>("/api/settings");
   gateway = () => this.request<GatewayStatus>("/api/gateway");
   saveGateway = (body: { enabled: boolean; lan_names: string[]; tailscale_name: string }) =>
@@ -352,3 +355,11 @@ export function homeUrl(home: HomePorts): string {
     return `https://${host}:${home.gateway_port || home.https_port}`;
   return `http://${host}:${home.port}`;
 }
+
+/** Hoster customization (AMY-87): parts of an app an admin can turn off, and its own frontend. */
+export type Customization = {
+  features: { id: string; label: string; description: string; default: boolean; on: boolean }[];
+  own_frontend: boolean;
+  frontend_location: string;
+  frontend_kind: "folder" | "volume";
+};

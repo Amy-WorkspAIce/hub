@@ -69,6 +69,16 @@ class HomeInfo(BaseModel):
     url_env: str = Field(pattern=ENV_NAME)
 
 
+class FeatureInfo(BaseModel):
+    """A part of the app an admin can turn off (AMY-87), e.g. Tasks' calendar. Apps get the
+    choices with the theme (``features`` in GET /api/theme?app=<id>) and hide what's off."""
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,40}$")
+    label: str = Field(max_length=80)
+    description: str = Field(default="", max_length=300)
+    default: bool = True
+
+
 class ScopeInfo(BaseModel):
     """One thing a service account can be given in the app (AMY-116), e.g. ``tasks:read``."""
 
@@ -119,6 +129,8 @@ class AppManifest(BaseModel):
     files: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     # Set only by the Home app.
     home: HomeInfo | None = None
+    # Parts of the app an admin can turn off (AMY-87).
+    features: list[FeatureInfo] = Field(default_factory=list, max_length=50)
     # False while an app is listed but has no published image yet.
     available: bool = True
 

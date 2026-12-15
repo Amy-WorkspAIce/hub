@@ -526,3 +526,52 @@ def test_uninstall_notes_tell_required_from_optional_uses(client, docker, github
     text = " ".join(notes)
     assert "Tavern used AI Platform and won't work" in text
     assert "Docs used AI Platform for extras; they keep working" in text
+
+
+def test_hoster_customization(make_client, docker):
+    """Admins turn parts of an app off, and give it its own frontend folder (AMY-87)."""
+    with make_client(apps_dir="/mnt/user/appdata/amy") as client:
+        client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+        wait_job(client, "ai-platform")
+        got = client.get("/api/apps/ai-platform/customize", headers=AUTH).json()
+        assert [(f["id"], f["on"]) for f in got["features"]] == [
+            ("folders", True),
+            ("images", False),
+        ]
+        assert got["frontend_location"] == "/mnt/user/appdata/amy/ai-platform-frontend"
+        theme = client.get("/api/theme?app=ai-platform").json()
+        assert theme["features"] == {"folders": True, "images": False}
+        r = client.put("/api/apps/ai-platform/customize", headers=AUTH,
+                       json={"features": {"folders": False, "images": True}})  # fmt: skip
+        assert r.status_code == 200
+        assert client.get("/api/theme?app=ai-platform").json()["features"] == {
+            "folders": False, "images": True,
+        }  # fmt: skip
+        assert client.get("/api/theme?app=nope").json()["features"] == {}
+        bad = client.put("/api/apps/ai-platform/customize", headers=AUTH,
+                         json={"features": {"nonsense": False}})  # fmt: skip
+        assert bad.status_code == 400 and "no part called nonsense" in bad.json()["detail"]
+        # Own frontend: the folder is mounted read-only and AMY_STATIC_DIR points at it.
+        r = client.put("/api/apps/ai-platform/customize", headers=AUTH, json={"own_frontend": True})
+        assert r.status_code == 200 and r.json()["own_frontend"]
+        cfg = docker.containers["amy-ai-platform"]["config"]
+        assert (
+            "/mnt/user/appdata/amy/ai-platform-frontend:/app/custom:ro"
+            in cfg["HostConfig"]["Binds"]
+        )
+        assert "AMY_STATIC_DIR=/app/custom" in cfg["Env"]
+        client.put("/api/apps/ai-platform/customize", headers=AUTH, json={"own_frontend": False})
+        cfg = docker.containers["amy-ai-platform"]["config"]
+        assert cfg["HostConfig"]["Binds"] == ["/mnt/user/appdata/amy/ai-platform:/data"]
+        assert not any(e.startswith("AMY_STATIC_DIR=") for e in cfg["Env"])
+
+
+def test_own_frontend_in_a_volume(client, docker):
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.put("/api/apps/ai-platform/customize", headers=AUTH, json={"own_frontend": True})
+    mounts = docker.containers["amy-ai-platform"]["config"]["HostConfig"]["Mounts"]
+    assert {"Type": "volume", "Source": "amy-ai-platform-frontend", "Target": "/app/custom",
+            "ReadOnly": True} in mounts  # fmt: skip
+    client.delete("/api/apps/ai-platform?delete_data=true", headers=AUTH)
+    assert "amy-ai-platform-frontend" in docker.volumes_removed

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Api, AppEvent, AppsResponse, CatalogApp, CatalogResponse, InstalledApp, Job } from "../api";
+import type { Api, AppEvent, AppsResponse, CatalogApp, CatalogResponse, Customization, InstalledApp, Job } from "../api";
 import { Icon } from "../icons";
 
 type Props = {
@@ -19,6 +19,7 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [installing, setInstalling] = useState<CatalogApp | null>(null);
   const [logsFor, setLogsFor] = useState<InstalledApp | null>(null);
+  const [customizing, setCustomizing] = useState<InstalledApp | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadApps = useCallback(async () => {
@@ -168,6 +169,7 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
                 admin={admin}
                 onAction={act}
                 onLogs={() => setLogsFor(a)}
+                onCustomize={() => setCustomizing(a)}
                 onUninstall={() => void uninstall(a)}
                 onError={onError}
                 gateway={apps.gateway ?? null}
@@ -281,6 +283,7 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
         />
       )}
       {logsFor && <LogsDialog api={api} app={logsFor} onClose={() => setLogsFor(null)} />}
+      {customizing && <CustomizeDialog api={api} app={customizing} onClose={() => setCustomizing(null)} onError={onError} />}
     </div>
   );
 }
@@ -291,6 +294,7 @@ function InstalledCard({
   admin,
   onAction,
   onLogs,
+  onCustomize,
   onUninstall,
   onError,
   gateway,
@@ -301,6 +305,7 @@ function InstalledCard({
   admin: boolean;
   onAction: (a: InstalledApp, action: "start" | "stop" | "restart" | "update") => void;
   onLogs: () => void;
+  onCustomize: () => void;
   onUninstall: () => void;
   onError: (e: unknown) => void;
 }) {
@@ -409,6 +414,11 @@ function InstalledCard({
         <button className="link" onClick={onLogs}>
           <Icon name="logs" size={14} /> Logs &amp; history
         </button>
+        {admin && (
+          <button className="link" onClick={onCustomize} title="Turn parts of this app off, or give it your own frontend">
+            <Icon name="settings" size={14} /> Customize
+          </button>
+        )}
         {app.has_key && (admin || !app.accounts) && (
           <button
             className="link"
@@ -532,6 +542,81 @@ function InstallDialog({
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+/** Hoster customization (AMY-87): which parts of the app people see, and its own frontend. */
+function CustomizeDialog({ api, app, onClose, onError }: { api: Api; app: InstalledApp; onClose: () => void; onError: (e: unknown) => void }) {
+  const [c, setC] = useState<Customization | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.customization(app.id).then(setC, (e) => {
+      onError(e);
+      onClose();
+    });
+  }, [api, app.id, onError, onClose]);
+  async function save(body: { features?: Record<string, boolean>; own_frontend?: boolean }) {
+    setBusy(true);
+    try {
+      setC(await api.customize(app.id, body));
+    } catch (e) {
+      onError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog" role="dialog" aria-label={`Customize ${app.name}`} onClick={(e) => e.stopPropagation()}>
+        <div className="section-head">
+          <h2>Customize {app.name}</h2>
+          <button className="link" onClick={onClose}>
+            <Icon name="close" size={14} /> Close
+          </button>
+        </div>
+        {!c ? (
+          <p className="muted">Loading…</p>
+        ) : (
+          <>
+            <h3 className="label">Parts people see</h3>
+            {c.features.length === 0 ? (
+              <p className="muted small">{app.name} has nothing to turn off yet (or this version doesn't say). Updating it may add some.</p>
+            ) : (
+              <>
+                <ul className="feature-list">
+                  {c.features.map((f) => (
+                    <li key={f.id}>
+                      <label className="toggle">
+                        <input type="checkbox" checked={f.on} disabled={busy} onChange={(e) => void save({ features: { [f.id]: e.target.checked } })} />
+                        <span>
+                          <strong>{f.label}</strong>
+                          {f.description && <span className="muted small"> {f.description}</span>}
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted small">
+                  Applies to everyone, the next time they open or switch back to {app.name}; no restart. It only hides these parts: what people
+                  already made stays, and Amy and scripts can still use them.
+                </p>
+              </>
+            )}
+            <h3 className="label">Your own frontend</h3>
+            <label className="toggle">
+              <input type="checkbox" checked={c.own_frontend} disabled={busy} onChange={(e) => void save({ own_frontend: e.target.checked })} />
+              <span>Serve {app.name}'s pages from my own folder</span>
+            </label>
+            <p className="muted small">
+              {c.frontend_kind === "folder" ? "Folder on the server: " : "Docker volume: "}
+              <code>{c.frontend_location}</code>. Put a built frontend there (an <code>index.html</code>, usually with an <code>assets/</code>{" "}
+              folder) and {app.name} serves it instead of its own; its API stays the same. Turning this on or off restarts {app.name}. Until the
+              folder has an <code>index.html</code>, {app.name} shows no page, so turn it off again to go back.
+            </p>
+          </>
+        )}
+      </div>
     </div>
   );
 }

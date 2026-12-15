@@ -25,6 +25,10 @@ class InstalledApp(BaseModel):
     https_host_port: int | None = None
     env: dict[str, str] = {}
     gpu: bool = False
+    # Hoster customization (AMY-87): parts turned on or off (feature id -> on), and whether the
+    # app serves its frontend from a folder the admin fills (see AppManager.frontend_location).
+    features: dict[str, bool] = {}
+    own_frontend: bool = False
     installed_at: float = 0
     updated_at: float = 0
 

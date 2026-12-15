@@ -55,6 +55,8 @@ async def theme(request: Request, app: str | None = None) -> JSONResponse:
         },
         "account_url": f"{base}/account",
         "signed_in": user is not None,
+        # Parts the admin turned on or off for this app (AMY-87); apps hide what's off.
+        "features": request.app.state.apps.feature_map(app),
     }
     headers = {"Cache-Control": "no-store", "Vary": "Origin, Cookie"}
     if origin := _same_machine(request):

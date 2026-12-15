@@ -32,6 +32,11 @@ pick as their own containers, connects them to each other, and keeps them update
   Signing up**, choose who can make an account: nobody, people with an **invite link** (the
   default; each works once and expires), or anyone who can reach Home. Members who land on
   the sign-in page here get a link to Home.
+- **Customize each app** (v0.16, AMY-87): **Apps → Customize** turns parts of an app off
+  for everyone (Tasks' calendar, notes, activity or AI help; Sheets' charts; …), as the app
+  declares them in `features`; apps pick it up with the theme, no restart. It hides them; the
+  API stays the same. **Your own frontend** mounts a folder (or volume) for the app and points
+  `AMY_STATIC_DIR` at it, so it serves the pages you build instead of its own.
 - **Access tokens:** apps that take hub accounts also accept a 5-minute token the hub signs
   for Home, so Home lists files and tasks exactly as the person would see them.
 - **Manage everything:** open, copy an app's API

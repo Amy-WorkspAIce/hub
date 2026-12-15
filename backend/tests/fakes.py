@@ -10,6 +10,10 @@ AI_MANIFEST = {
     "id": "ai-platform",
     "name": "AI Platform",
     "description": "Local models.",
+    "features": [
+        {"id": "folders", "label": "Chat folders"},
+        {"id": "images", "label": "Image generation", "default": False},
+    ],
     "image": "ghcr.io/amy-workspaice/ai-platform",
     "variants": [
         {"id": "full", "name": "Full", "tag": "latest", "gpu": True},

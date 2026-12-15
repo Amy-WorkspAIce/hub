@@ -318,6 +318,30 @@ async def app_action(request: Request, app_id: str, action: str) -> dict:
     return {"ok": True}
 
 
+class Customize(BaseModel):
+    features: dict[str, bool] | None = None
+    own_frontend: bool | None = None
+
+
+@admin.get("/apps/{app_id}/customize")
+async def get_customization(request: Request, app_id: str) -> dict:
+    """The parts an admin can turn off, and the app's own frontend folder (AMY-87)."""
+    try:
+        return _manager(request).customization(app_id)
+    except AppError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@admin.put("/apps/{app_id}/customize")
+async def customize(request: Request, app_id: str, body: Customize) -> dict:
+    try:
+        return await _manager(request).customize(app_id, body.features, body.own_frontend)
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except DockerError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
 @admin.delete("/apps/{app_id}")
 async def uninstall(request: Request, app_id: str, delete_data: bool = False) -> dict:
     try:

@@ -46,6 +46,8 @@ def stop_reason(state: dict) -> str:
 # The suite icon, from the public brand repo (app repos may be private, so their raw files
 # aren't reachable without a token).
 DEFAULT_ICON = "https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/logos/amy-workspaice-app-icon-512.png"
+# Where an app with its own frontend (AMY-87) finds it; the hub sets AMY_STATIC_DIR to it.
+FRONTEND_DIR = "/app/custom"
 LABEL = "amy.hub.app"
 
 
@@ -405,6 +407,8 @@ class AppManager:
     def _env(self, app: InstalledApp) -> dict[str, str]:
         """The app's environment, plus the hub's time zone unless the app sets its own."""
         env = app.env
+        if app.own_frontend:
+            env = {**env, "AMY_STATIC_DIR": FRONTEND_DIR}
         if app.manifest.home:  # Home calls the hub over the suite network
             env = {**env, app.manifest.home.url_env: f"http://{self.hub_name or 'amy-hub'}:8480"}
         if self.settings.tz and "TZ" not in env:
@@ -430,6 +434,14 @@ class AppManager:
                 host["Mounts"] = [
                     {"Type": "volume", "Source": self.volume(app.id), "Target": m.data}
                 ]
+        if app.own_frontend:
+            where = self.frontend_location(app.id)
+            if self.settings.apps_dir:
+                host.setdefault("Binds", []).append(f"{where}:{FRONTEND_DIR}:ro")
+            else:
+                host.setdefault("Mounts", []).append(
+                    {"Type": "volume", "Source": where, "Target": FRONTEND_DIR, "ReadOnly": True}
+                )
         if gpu_mode == "runtime":
             host["Runtime"] = "nvidia"
         elif gpu_mode == "device-request":
@@ -451,6 +463,54 @@ class AppManager:
 
     def volume(self, app_id: str) -> str:
         return f"{self.settings.container_prefix}{app_id}-data"
+
+    # ------------------------------------------------------------- customization (AMY-87)
+
+    def frontend_location(self, app_id: str) -> str:
+        """Where an app's own frontend lives: a folder under the apps folder, or a volume."""
+        if self.settings.apps_dir:
+            return f"{self.settings.apps_dir.rstrip('/')}/{app_id}-frontend"
+        return f"{self.settings.container_prefix}{app_id}-frontend"
+
+    def feature_map(self, app_id: str | None) -> dict[str, bool]:
+        """Feature id -> on, for the app's theme. Empty for apps that aren't installed."""
+        app = self.store.get_app(app_id) if app_id else None
+        if app is None:
+            return {}
+        return {f.id: app.features.get(f.id, f.default) for f in app.manifest.features}
+
+    def customization(self, app_id: str) -> dict:
+        app = self._get(app_id)
+        return {
+            "features": [
+                {**f.model_dump(), "on": app.features.get(f.id, f.default)}
+                for f in app.manifest.features
+            ],
+            "own_frontend": app.own_frontend,
+            "frontend_location": self.frontend_location(app_id),
+            "frontend_kind": "folder" if self.settings.apps_dir else "volume",
+        }
+
+    async def customize(self, app_id: str, features: dict[str, bool] | None = None,
+                        own_frontend: bool | None = None) -> dict:  # fmt: skip
+        """Turn parts on or off (apps pick it up with the theme, no restart), and switch the
+        app's own frontend folder on or off (that recreates the container)."""
+        app = self._get(app_id)
+        if features is not None:
+            known = {f.id for f in app.manifest.features}
+            unknown = sorted(set(features) - known)
+            if unknown:
+                raise AppError(f"{app.manifest.name} has no part called {', '.join(unknown)}.")
+            app.features = {**app.features, **features}
+            off = sorted(k for k, v in features.items() if not v)
+            self.record(app_id, "customized", "Turned off: " + (", ".join(off) or "nothing"))
+        recreate = own_frontend is not None and own_frontend != app.own_frontend
+        if own_frontend is not None:
+            app.own_frontend = own_frontend
+        self.store.save_app(app)
+        if recreate:
+            await self.recreate(app, "Own frontend " + ("on" if own_frontend else "off"))
+        return self.customization(app_id)
 
     # ------------------------------------------------------------- lifecycle
 
@@ -623,6 +683,8 @@ class AppManager:
                     )
                 else:
                     await self.docker.remove_volume(self.volume(app_id))
+            if delete_data and app.own_frontend and not self.settings.apps_dir:
+                await self.docker.remove_volume(self.frontend_location(app_id))
             self.store.remove_app(app_id)
         finally:
             self.removing.discard(app_id)
