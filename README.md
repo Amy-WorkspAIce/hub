@@ -1,6 +1,8 @@
 <img src="https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/banners/amy-workspaice-banner-github.svg" alt="Amy-WorkspAIce: the digital workspace of the future" width="100%">
 
-# Amy-WorkspAIce Hub
+# Amy-WorkspAIce Hub (the Admin Dashboard)
+
+Shown as **Admin Dashboard** since v0.15; the repo, image and container are still `hub`.
 
 The one container you install. The hub finds the Amy-WorkspAIce apps, installs the ones you
 pick as their own containers, connects them to each other, and keeps them updated.
@@ -24,6 +26,14 @@ pick as their own containers, connects them to each other, and keeps them update
   straight away. What happened is kept in each app's **history** (Logs & history).
 - **Sign in once:** Open signs you in to apps with your own hub account (apps that support it,
   like Tasks), so each person sees their own things; older apps get the key the hub generated.
+- **Home for everyone, the Admin Dashboard for admins** (v0.15, ADR-0017): install the
+  **Home** app and people sign in, sign up and open their apps there. The accounts stay here.
+  Home calls `/api/home/*` with its own key, which never leaves the server. Under **Users →
+  Signing up**, choose who can make an account: nobody, people with an **invite link** (the
+  default; each works once and expires), or anyone who can reach Home. Members who land on
+  the sign-in page here get a link to Home.
+- **Access tokens:** apps that take hub accounts also accept a 5-minute token the hub signs
+  for Home, so Home lists files and tasks exactly as the person would see them.
 - **Manage everything:** open, copy an app's API
   key, start/stop, restart, update (data and settings are kept), logs, uninstall (keep or
   delete data).

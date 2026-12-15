@@ -162,7 +162,7 @@ export function SuiteAppearanceSettings({ api, onError }: { api: Api; onError: (
       <ThemePicker value={s.default} choices={choices} onChange={(next) => void save({ default: next as ThemeChoice }, "Defaults saved.")} />
 
       <h3>Name and logo</h3>
-      <p className="muted small">Shown at the top of the hub and every app instead of the Amy-WorkspAIce logo.</p>
+      <p className="muted small">Shown at the top of the Admin Dashboard and every app instead of the Amy-WorkspAIce logo.</p>
       <div className="token-row">
         <input value={name} maxLength={40} placeholder="Amy-WorkspAIce" onChange={(e) => setName(e.target.value)} aria-label="Suite name" />
         <button className="secondary" disabled={name === (s.name ?? "")} onClick={() => void save(name.trim() ? { name } : { clear_name: true }, "Name saved.")}>
@@ -223,8 +223,8 @@ export function SuiteAppearanceSettings({ api, onError }: { api: Api; onError: (
             setCss(s.css[e.target.value] ?? "");
           }}
         >
-          <option value="*">Every app (and the hub)</option>
-          <option value="hub">Hub only</option>
+          <option value="*">Every app (and the Admin Dashboard)</option>
+          <option value="hub">Admin Dashboard only</option>
           {apps.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name} only

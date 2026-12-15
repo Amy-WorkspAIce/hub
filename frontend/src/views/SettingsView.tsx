@@ -54,14 +54,14 @@ export function SettingsView({ api, onError }: Props) {
       </section>
 
       <section className="card setting">
-        <h2>Hub API key</h2>
+        <h2>Admin Dashboard API key</h2>
         <p className="muted small">
           People sign in with their accounts (Users). The hub API key (<code>/data/secrets/api_key</code>) is only for scripts and
-          tools calling the hub's API, and acts as an admin.
+          tools calling the Admin Dashboard's API, and acts as an admin.
         </p>
       </section>
 
-      <p className="muted small">Amy-WorkspAIce Hub v{settings.version}</p>
+      <p className="muted small">Amy-WorkspAIce Admin Dashboard v{settings.version}</p>
     </div>
   );
 }
@@ -175,8 +175,8 @@ function ExternalAi({ api, settings, onChange }: { api: Api; settings: HubSettin
         {settings.external_ai && <span className="tag ok">Connected</span>}
       </div>
       <p className="muted small">
-        Already running an AI Platform the hub didn't install (for example from the Unraid template)? Connect it and apps that need AI
-        will use it. An AI Platform installed through the hub takes precedence.
+        Already running an AI Platform the Admin Dashboard didn't install (for example from the Unraid template)? Connect it and apps that need AI
+        will use it. An AI Platform installed through the Admin Dashboard takes precedence.
       </p>
       {settings.external_ai ? (
         <div className="row-between">

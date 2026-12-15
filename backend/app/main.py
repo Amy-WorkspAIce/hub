@@ -18,6 +18,7 @@ from app import (
     auth_routes,
     backup_routes,
     gateway_routes,
+    home,
     routes,
     service_routes,
 )
@@ -29,6 +30,7 @@ from app.catalog import Discovery
 from app.config import Settings, get_settings
 from app.docker import Docker
 from app.gateway import Gateway
+from app.home import Signup
 from app.security import load_or_create_api_key
 from app.service_accounts import ServiceAccounts
 from app.store import Store
@@ -76,6 +78,7 @@ def create_app(
     app.state.appearance = Appearance(app.state.store, settings.data_dir)
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
     app.state.service_accounts = ServiceAccounts(app.state.store, app.state.apps)
+    app.state.signup = Signup(app.state.store)
     app.state.gateway = Gateway(settings, app.state.docker, app.state.store, app.state.apps)
     app.state.backups = Backups(settings, app.state.store, app.state.apps)
     app.state.discovery = Discovery(
@@ -98,6 +101,8 @@ def create_app(
     app.include_router(routes.router)
     app.include_router(routes.admin)
     app.include_router(auth_routes.public)
+    app.include_router(home.home)
+    app.include_router(home.admin)
     app.include_router(auth_routes.users)
     app.include_router(appearance_routes.public)
     app.include_router(appearance_routes.mine)

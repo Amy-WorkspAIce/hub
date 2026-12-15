@@ -19,6 +19,8 @@ SCOPES = ScopeMap(
         ("* /api/service-account*", NEVER),
         ("* /api/settings/service-account-requests", NEVER),
         ("* /api/users*", NEVER),
+        ("* /api/home/*", NEVER),
+        ("* /api/signup*", NEVER),
         ("* /api/backups*", NEVER),
         ("* /api/gateway/ca.crt", PUBLIC),
         ("* /api/gateway*", NEVER),

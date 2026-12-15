@@ -18,7 +18,11 @@ def test_password_hashing():
 
 
 def test_first_run_setup_needs_the_api_key_once(client):
-    assert client.get("/api/auth/status").json() == {"setup_required": True, "user": None}
+    assert client.get("/api/auth/status").json() == {
+        "setup_required": True,
+        "user": None,
+        "home": None,
+    }
     bad = client.post(
         "/api/auth/setup", json={"api_key": "nope", "username": "alex", "password": "correct horse"}
     )

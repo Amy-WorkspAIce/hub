@@ -44,7 +44,17 @@ export class Api {
     return (resp.status === 204 ? undefined : await resp.json()) as T;
   }
 
-  authStatus = () => this.request<{ setup_required: boolean; user: User | null }>("/api/auth/status");
+  authStatus = () =>
+    this.request<{ setup_required: boolean; user: User | null; home?: HomePorts | null }>("/api/auth/status");
+  signupSettings = () => this.request<SignupSettings>("/api/signup");
+  setSignupMode = (mode: SignupMode) =>
+    this.request<SignupSettings>("/api/signup", { method: "PUT", body: JSON.stringify({ mode }) });
+  createInvite = (role: string, days: number, note: string) =>
+    this.request<{ invite: Invite; code: string; home: HomePorts | null }>("/api/signup/invites", {
+      method: "POST",
+      body: JSON.stringify({ role, days, note }),
+    });
+  deleteInvite = (id: string) => this.request<void>(`/api/signup/invites/${id}`, { method: "DELETE" });
   setup = (apiKey: string, username: string, password: string) =>
     this.request<{ user: User }>("/api/auth/setup", { method: "POST", body: JSON.stringify({ api_key: apiKey, username, password }) });
   login = (username: string, password: string) =>
@@ -318,3 +328,27 @@ export type BackupStatus = {
     last?: { ok: boolean; at: number; error?: string; changed?: boolean; files?: number; apps?: Record<string, string> } | null;
   };
 };
+
+/** Where Home is on this server (ADR-0017). */
+export type HomePorts = { port: number; https_port?: number | null; gateway_port?: number | null };
+export type SignupMode = "off" | "invite" | "open";
+export type Invite = {
+  id: string;
+  role: string;
+  note: string;
+  created_by: string;
+  created_at: number;
+  expires_at: number;
+  used_by: string | null;
+  used_at: number | null;
+  status: "open" | "used" | "expired";
+};
+export type SignupSettings = { mode: SignupMode; invites: Invite[]; home: HomePorts | null };
+
+/** Home's address, as seen from this page. */
+export function homeUrl(home: HomePorts): string {
+  const host = window.location.hostname;
+  if (window.location.protocol === "https:" && (home.gateway_port || home.https_port))
+    return `https://${host}:${home.gateway_port || home.https_port}`;
+  return `http://${host}:${home.port}`;
+}

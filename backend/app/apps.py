@@ -7,6 +7,7 @@ gets the provider's URL and key in its environment. Nothing to copy between apps
 """
 
 import asyncio
+import hmac
 import logging
 import secrets
 import socket
@@ -18,7 +19,7 @@ import httpx
 
 from app.config import Settings
 from app.docker import Docker, DockerError
-from app.identity import sign_in_token
+from app.identity import access_token, sign_in_token
 from app.manifest import AppManifest
 from app.registry import RegistryError, remote_digest
 from app.store import InstalledApp, Store
@@ -403,9 +404,12 @@ class AppManager:
 
     def _env(self, app: InstalledApp) -> dict[str, str]:
         """The app's environment, plus the hub's time zone unless the app sets its own."""
-        if self.settings.tz and "TZ" not in app.env:
-            return {"TZ": self.settings.tz, **app.env}
-        return app.env
+        env = app.env
+        if app.manifest.home:  # Home calls the hub over the suite network
+            env = {**env, app.manifest.home.url_env: f"http://{self.hub_name or 'amy-hub'}:8480"}
+        if self.settings.tz and "TZ" not in env:
+            return {"TZ": self.settings.tz, **env}
+        return env
 
     def container_config(self, app: InstalledApp, gpu_mode: str | None) -> dict:
         m = app.manifest
@@ -753,6 +757,9 @@ class AppManager:
     def credentials(self, app_id: str) -> dict:
         """The app's own API key, for signing in to its web UI (the hub's Open button)."""
         app = self._get(app_id)
+        if app.manifest.home:
+            # Home's key can ask for anyone's tokens (ADR-0017): it never leaves the server.
+            raise AppError("Home's key stays in its container. Open Home and sign in there.")
         name = app.manifest.own_key_env()
         key = app.env.get(name) if name else None
         if not key:
@@ -770,12 +777,33 @@ class AppManager:
         """What Open passes to the app: a sign-in token for apps that take hub accounts,
         else the app's key (older apps)."""
         app = self._get(app_id)
+        if app.manifest.home:  # people sign in to Home with their password
+            return {"port": app.host_port}
         name = app.manifest.identity_env
         secret = app.env.get(name) if name else None
         if secret:
             token = sign_in_token(secret, app.id, user_id, username, role)
             return {"identity": token, "port": app.host_port}
         return self.credentials(app_id)
+
+    def home(self) -> InstalledApp | None:
+        """The installed Home app, if any."""
+        return next((a for a in self.store.apps().values() if a.manifest.home), None)
+
+    def is_home_key(self, token: str) -> bool:
+        home = self.home()
+        name = home.manifest.own_key_env() if home else None
+        key = home.env.get(name) if home and name else None
+        return bool(key) and hmac.compare_digest(token.encode(), key.encode())
+
+    def access(self, app_id: str, user_id: str, username: str, role: str) -> str:
+        """A 5-minute token for calling the app's API as this person (ADR-0017)."""
+        app = self._get(app_id)
+        name = app.manifest.identity_env
+        secret = app.env.get(name) if name else None
+        if not secret:
+            raise AppError(f"{app.manifest.name} doesn't take hub accounts yet. Update it.")
+        return access_token(secret, app.id, user_id, username, role)
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

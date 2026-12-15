@@ -62,6 +62,13 @@ class Requires(BaseModel):
     optional: bool = False
 
 
+class HomeInfo(BaseModel):
+    """Marks the Home app (ADR-0017): the hub puts its own address in ``url_env`` and answers
+    the Home API (/api/home) to this app's key only."""
+
+    url_env: str = Field(pattern=ENV_NAME)
+
+
 class ScopeInfo(BaseModel):
     """One thing a service account can be given in the app (AMY-116), e.g. ``tasks:read``."""
 
@@ -107,6 +114,11 @@ class AppManifest(BaseModel):
     # Everything a service account can be given in the app (AMY-116): the hub shows them as
     # checkboxes and pushes the chosen ones as ``grants: {"scopes": [...]}``.
     scopes: list[ScopeInfo] = Field(default_factory=list, max_length=100)
+    # Where the app serves the shared files API (amy_common.files, e.g. "/api/files"): Home
+    # lists its files with everyone else's.
+    files: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+    # Set only by the Home app.
+    home: HomeInfo | None = None
     # False while an app is listed but has no published image yet.
     available: bool = True
 

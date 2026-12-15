@@ -322,11 +322,11 @@ function InstalledCard({
     const tab = window.open("about:blank", "_blank");
     try {
       const { identity, key } = await api.signIn(app.id);
-      const signIn = identity ? `amy-id=${encodeURIComponent(identity)}` : `amy-key=${encodeURIComponent(key ?? "")}`;
+      const signIn = identity ? `amy-id=${encodeURIComponent(identity)}` : key ? `amy-key=${encodeURIComponent(key)}` : "";
       // The hub's address too, so the app can follow your theme from here.
       // An HTTPS app can't fetch from a plain-HTTP hub, so give it the hub's HTTPS address then.
       const hub = base.startsWith("https:") && gateway?.hub_port ? `https://${host}:${gateway.hub_port}` : window.location.origin;
-      const target = `${base}/#${signIn}&amy-hub=${encodeURIComponent(hub)}`;
+      const target = signIn ? `${base}/#${signIn}&amy-hub=${encodeURIComponent(hub)}` : `${base}/`;
       if (tab) tab.location.href = target;
       else window.location.href = target;
     } catch (e) {
@@ -364,7 +364,7 @@ function InstalledCard({
           <button
             className="secondary"
             disabled={!running}
-            title="Opens the app and signs you in with the key the hub generated"
+            title="Opens the app and signs you in with the key the Admin Dashboard generated"
             onClick={() => void openSignedIn(url)}
           >
             <Icon name="external" size={14} /> Open
@@ -568,7 +568,7 @@ function LogsDialog({ api, app, onClose }: { api: Api; app: InstalledApp; onClos
         {events === null ? (
           <p className="muted small">Loading…</p>
         ) : events.length === 0 ? (
-          <p className="muted small">Nothing has happened to it since the hub started keeping track (it stopping, going missing, being repaired).</p>
+          <p className="muted small">Nothing has happened to it since the Admin Dashboard started keeping track (it stopping, going missing, being repaired).</p>
         ) : (
           <ul className="history">
             {events.map((e, i) => (

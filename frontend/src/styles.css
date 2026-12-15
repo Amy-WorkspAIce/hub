@@ -225,3 +225,14 @@ textarea.code-input { width: 100%; font: var(--type-code); margin: var(--space-2
 .sa-scope-group > .muted { grid-column: 1 / -1; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
 .sa-scopes label.write::after { content: "change"; margin-left: 6px; font-size: 10px; padding: 0 4px; border: 1px solid currentColor; opacity: .6; }
 .sa-scopes code { font-size: 11px; }
+
+/* Signing up (ADR-0017) */
+.signup { display: flex; flex-direction: column; gap: var(--space-2); }
+.signup-mode { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.signup .warn { color: var(--warning, #e0a030); margin: 0; }
+.invite-form { display: grid; grid-template-columns: 1fr auto auto auto; gap: var(--space-2); align-items: center; }
+@media (max-width: 700px) { .invite-form { grid-template-columns: 1fr; } }
+.invite-made { border-top: 1px solid var(--border, #333); padding-top: var(--space-2); }
+.invite-link { display: flex; gap: var(--space-2); align-items: center; }
+.invite-link code { flex: 1; overflow-wrap: anywhere; font-size: 0.85em; }
+.home-pointer { font-size: 0.9em; margin: 0; }

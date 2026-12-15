@@ -50,7 +50,7 @@ export function HttpsSettings({ api, onError }: { api: Api; onError: (e: unknown
         {on && <span className={`tag ${status.state === "running" ? "ok" : ""}`}>{status.state === "running" ? "On" : status.state}</span>}
       </div>
       <p className="muted small">
-        Serves the hub and every app over HTTPS, each on its own port (the app's port + 1000, e.g. Tasks 8530 → 9530). Browsers
+        Serves the Admin Dashboard and every app over HTTPS, each on its own port (the app's port + 1000, e.g. Tasks 8530 → 9530). Browsers
         only allow the microphone and notifications on secure pages. Apps don't change, and the plain-HTTP addresses keep working.
       </p>
       <form
@@ -104,7 +104,7 @@ export function HttpsSettings({ api, onError }: { api: Api; onError: (e: unknown
           <ul className="facts small">
             {hubPort && first && (
               <li>
-                Hub:{" "}
+                Admin Dashboard:{" "}
                 <a href={`https://${first}:${hubPort}/`} target="_blank" rel="noreferrer">
                   https://{first}:{hubPort}
                 </a>

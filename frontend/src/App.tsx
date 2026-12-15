@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Api, AuthError, type User } from "./api";
+import { Api, AuthError, homeUrl, type HomePorts, type User } from "./api";
 import { Icon } from "./icons";
 import { useSuiteTheme } from "./suite/theme";
 import { AccountView } from "./views/AccountView";
@@ -12,7 +12,7 @@ type View = "apps" | "users" | "service-accounts" | "settings" | "account";
 
 export function App() {
   const api = useMemo(() => new Api(), []);
-  const [auth, setAuth] = useState<{ setupRequired: boolean; user: User | null } | null>(null);
+  const [auth, setAuth] = useState<{ setupRequired: boolean; user: User | null; home?: HomePorts | null } | null>(null);
   // Apps link to /account ("Change your theme in the hub"); other pages open on Apps.
   const [view, setView] = useState<View>(() => (window.location.pathname === "/account" ? "account" : "apps"));
   const [error, setError] = useState("");
@@ -25,7 +25,7 @@ export function App() {
   const loadAuth = useCallback(async () => {
     try {
       const s = await api.authStatus();
-      setAuth({ setupRequired: s.setup_required, user: s.user });
+      setAuth({ setupRequired: s.setup_required, user: s.user, home: s.home ?? null });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setAuth({ setupRequired: false, user: null });
@@ -63,7 +63,7 @@ export function App() {
 
   if (!auth) return <div className="key-prompt"><p className="muted">Loading…</p></div>;
   if (auth.setupRequired) return <SetupForm api={api} onDone={(u) => setAuth({ setupRequired: false, user: u })} />;
-  if (!user) return <LoginForm api={api} onDone={(u) => setAuth({ setupRequired: false, user: u })} />;
+  if (!user) return <LoginForm api={api} home={auth?.home ?? null} onDone={(u) => setAuth({ setupRequired: false, user: u, home: auth?.home ?? null })} />;
 
   const go = (v: View) => {
     if (window.location.pathname !== "/") history.replaceState(null, "", "/");
@@ -84,7 +84,7 @@ export function App() {
           <Logo />
           {version && <span className="version">v{version}</span>}
         </div>
-        <p className="readout product">Hub</p>
+        <p className="readout product">Admin Dashboard</p>
         <nav>
           <button className={view === "apps" ? "active" : ""} onClick={() => go("apps")}>
             <Icon name="apps" /> Apps
@@ -166,13 +166,13 @@ function SetupForm({ api, onDone }: { api: Api; onDone: (u: User) => void }) {
     >
       <div className="brand big">
         <Logo />
-        <p className="readout product">Hub setup</p>
+        <p className="readout product">Admin Dashboard setup</p>
       </div>
       <p className="muted">
-        Create the admin account. To prove this is your server, paste the hub's API key once: it's in the container log and in{" "}
+        Create the admin account. To prove this is your server, paste the Admin Dashboard's API key once: it's in the container log and in{" "}
         <code>/data/secrets/api_key</code>. After this you'll sign in with your username and password.
       </p>
-      <input type="password" autoFocus placeholder="Hub API key (amy-…)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+      <input type="password" autoFocus placeholder="API key (amy-…)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
       <input autoComplete="username" placeholder="Admin username" value={username} onChange={(e) => setUsername(e.target.value)} />
       <input type="password" autoComplete="new-password" placeholder="Password (8+ characters)" value={password} onChange={(e) => setPassword(e.target.value)} />
       <input type="password" autoComplete="new-password" placeholder="Confirm password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
@@ -185,7 +185,7 @@ function SetupForm({ api, onDone }: { api: Api; onDone: (u: User) => void }) {
   );
 }
 
-function LoginForm({ api, onDone }: { api: Api; onDone: (u: User) => void }) {
+function LoginForm({ api, onDone, home }: { api: Api; onDone: (u: User) => void; home: HomePorts | null }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -208,8 +208,13 @@ function LoginForm({ api, onDone }: { api: Api; onDone: (u: User) => void }) {
     >
       <div className="brand big">
         <Logo />
-        <p className="readout product">Hub</p>
+        <p className="readout product">Admin Dashboard</p>
       </div>
+      {home && (
+        <p className="card home-pointer">
+          Here to work, not to set things up? <a href={homeUrl(home)}>Go to Home</a> to sign in and open your apps.
+        </p>
+      )}
       <input autoFocus autoComplete="username" placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
       <input type="password" autoComplete="current-password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
       <button type="submit" className="primary" disabled={busy || !username || !password}>

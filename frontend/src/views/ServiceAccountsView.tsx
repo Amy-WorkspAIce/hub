@@ -186,7 +186,7 @@ export function ServiceAccountsView({ api, onError }: Props) {
           A requester makes its own key and sends it once with a name and the apps it wants (
           <code>POST /api/service-account-requests</code>). The hub keeps only a hash, so the key never shows here; when you approve,
           the key it already has starts working. It checks with <code>GET /api/service-accounts/me</code>. Leave this off unless
-          you're expecting a request: anyone who can reach the hub can ask.
+          you're expecting a request: anyone who can reach the Admin Dashboard can ask.
         </p>
         {decided.length > 0 && (
           <ul className="facts small">

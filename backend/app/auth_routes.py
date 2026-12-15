@@ -25,7 +25,13 @@ async def auth_status(request: Request) -> dict:
     accounts = _accounts(request)
     token = request.cookies.get(COOKIE)
     user = accounts.session_user(token) if token else None
-    return {"setup_required": not accounts.any(), "user": user.public() if user else None}
+    home = request.app.state.apps.home()
+    return {
+        "setup_required": not accounts.any(),
+        "user": user.public() if user else None,
+        # Where members sign in once Home is installed (ADR-0017).
+        "home": {"port": home.host_port, "https_port": home.https_host_port} if home else None,
+    }
 
 
 class SetupRequest(BaseModel):

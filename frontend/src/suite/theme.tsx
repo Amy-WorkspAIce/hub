@@ -132,10 +132,10 @@ export function useSuiteTheme(): SuiteTheme | null {
 export function SuiteThemeNote({ suite }: { suite: SuiteTheme }) {
   return (
     <p className="muted small">
-      Your theme comes from the hub
-      {suite.signed_in ? "" : " (the suite's default: this browser isn't signed in to the hub)"}.{" "}
+      Your theme comes from the Admin Dashboard
+      {suite.signed_in ? "" : " (the suite's default: this browser isn't signed in to the Admin Dashboard)"}.{" "}
       <a href={suite.account_url} target="_blank" rel="noreferrer">
-        Change it in the hub
+        Change it in the Admin Dashboard
       </a>
     </p>
   );

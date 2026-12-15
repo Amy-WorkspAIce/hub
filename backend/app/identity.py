@@ -10,6 +10,9 @@ Token: ``<payload>.<signature>``, both base64url (no padding). The payload is JS
 "member", "iat": <unix time>, "exp": <iat + 120>, "jti": <random>}``; the signature is
 HMAC-SHA256 of the payload text with the app's secret. Apps accept a token once, before it
 expires.
+
+Access tokens (ADR-0017) carry ``"kind": "access"`` and last 5 minutes: Home sends them as a
+bearer token to call an app's API as the person. Apps accept them until they expire.
 """
 
 import base64
@@ -20,6 +23,7 @@ import secrets
 import time
 
 TOKEN_SECONDS = 120
+ACCESS_SECONDS = 300
 
 
 def _b64(data: bytes) -> str:
@@ -30,6 +34,19 @@ def sign_in_token(secret: str, app_id: str, user_id: str, username: str, role: s
     now = int(time.time())
     claims = {"v": 1, "aud": app_id, "sub": user_id, "name": username, "role": role,
               "iat": now, "exp": now + TOKEN_SECONDS, "jti": secrets.token_hex(12)}  # fmt: skip
+    return _sign(secret, claims)
+
+
+def access_token(secret: str, app_id: str, user_id: str, username: str, role: str) -> str:
+    """For Home to call the app's API as this person (ADR-0017): kind "access", 5 minutes,
+    usable more than once, and it starts no session."""
+    now = int(time.time())
+    claims = {"v": 1, "kind": "access", "aud": app_id, "sub": user_id, "name": username,
+              "role": role, "iat": now, "exp": now + ACCESS_SECONDS}  # fmt: skip
+    return _sign(secret, claims)
+
+
+def _sign(secret: str, claims: dict) -> str:
     payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
     sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest()
     return f"{payload}.{_b64(sig)}"

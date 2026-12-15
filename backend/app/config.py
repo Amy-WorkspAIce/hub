@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     # The hub's own container, which joins the suite network so it can reach the apps (e.g.
     # to connect them to the AI Platform). Empty: found from the hostname, else "amy-hub".
     hub_container: str = ""
+    # The hub's port on the host, for links back to it (Home's "Admin Dashboard" link).
+    public_port: int = 8480
 
     # Where the server's Tailscale socket is, for the HTTPS gateway's Tailscale certificates.
     tailscale_socket: str = "/var/run/tailscale/tailscaled.sock"

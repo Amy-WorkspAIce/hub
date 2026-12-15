@@ -16,7 +16,7 @@ function size(bytes: number | null | undefined): string {
 }
 
 const when = (t: number) => new Date(t * 1000).toLocaleString();
-const name = (id: string) => (id === "hub" ? "Hub" : id.replace(/(^|-)([a-z])/g, (_, d, c) => (d ? " " : "") + c.toUpperCase()));
+const name = (id: string) => (id === "hub" ? "Admin Dashboard" : id.replace(/(^|-)([a-z])/g, (_, d, c) => (d ? " " : "") + c.toUpperCase()));
 
 /** Settings > Backups: daily backups of every app and the hub, restore, and export (AMY-63). */
 export function BackupSettings({ api, onError }: { api: Api; onError: (e: unknown) => void }) {
@@ -73,7 +73,7 @@ export function BackupSettings({ api, onError }: { api: Api; onError: (e: unknow
   }
 
   async function restore(set: BackupSet, app: string) {
-    const what = app === "hub" ? "the hub's settings, installed apps and accounts" : `${name(app)}'s data`;
+    const what = app === "hub" ? "the Admin Dashboard's settings, installed apps and accounts" : `${name(app)}'s data`;
     if (!window.confirm(`Put back ${what} as it was on ${when(set.at)}?\n\nChanges since then are set aside (kept in its data folder as .restore-previous), not deleted.`)) return;
     await act(async () => {
       const r = await api.restoreBackup(set.id, app);
@@ -90,7 +90,7 @@ export function BackupSettings({ api, onError }: { api: Api; onError: (e: unknow
         {status.enabled && <span className="tag ok">Daily at {String(status.hour).padStart(2, "0")}:00</span>}
       </div>
       <p className="muted small">
-        A backup holds everything needed to put an app back: its data, files and keys, plus the hub's own settings and accounts. AI
+        A backup holds everything needed to put an app back: its data, files and keys, plus the Admin Dashboard's own settings and accounts. AI
         models aren't included; they download again. Backups are kept in <code>{status.folder}</code>
         {status.free_bytes != null && <> ({size(status.free_bytes)} free)</>}.
       </p>

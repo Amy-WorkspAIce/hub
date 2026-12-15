@@ -1,0 +1,332 @@
+"""Home's side of accounts (ADR-0017).
+
+Home is where people sign in, sign up and open their apps; the hub keeps the accounts. Home
+calls the routes under /api/home over the suite network with its own key (the key of the
+installed app whose manifest has ``home``), and nothing else can call them.
+
+Signup is the admin's choice (``signup`` in the settings):
+- ``off``: only admins add people;
+- ``invite`` (the default): an admin makes a link that works once, expires, and names the
+  role;
+- ``open``: anyone who can reach Home signs up as a member.
+
+Invite codes are shown once and stored hashed.
+"""
+
+import hashlib
+import hmac
+import secrets
+import time
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
+
+from app.apps import AppError
+from app.auth import MIN_PASSWORD, ROLES, User, require_admin, verify_password
+from app.docker import DockerError
+from app.store import Store
+
+MODES = ("off", "invite", "open")
+INVITE_DAYS = 7
+SIGNUPS_PER_WINDOW = 5  # signups (and bad invite codes) per client address per 5 minutes
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def _hash(code: str) -> str:
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+class Signup:
+    def __init__(self, store: Store):
+        self.store = store
+
+    def mode(self) -> str:
+        mode = self.store.settings().get("signup")
+        return mode if mode in MODES else "invite"
+
+    def set_mode(self, mode: str) -> str:
+        if mode not in MODES:
+            raise ValueError(f"Signup is one of {', '.join(MODES)}.")
+        self.store.update_settings(signup=mode)
+        return mode
+
+    def invites(self) -> list[dict]:
+        now = time.time()
+        out = [
+            {k: v for k, v in i.items() if k != "hash"}
+            | {
+                "status": "used"
+                if i.get("used_by")
+                else "expired"
+                if i["expires_at"] < now
+                else "open"
+            }  # fmt: skip
+            for i in self.store.read("invites.json").values()
+        ]
+        return sorted(out, key=lambda i: -i["created_at"])
+
+    def create_invite(self, role: str, days: int, by: str, note: str = "") -> tuple[dict, str]:
+        if role not in ROLES:
+            raise ValueError("Unknown role")
+        code = secrets.token_urlsafe(18)
+        now = time.time()
+        invite = {"id": uuid.uuid4().hex[:12], "hash": _hash(code), "role": role,
+                  "note": note.strip()[:100], "created_by": by, "created_at": now,
+                  "expires_at": now + max(1, min(days, 30)) * 86400, "used_by": None,
+                  "used_at": None}  # fmt: skip
+        self.store.update("invites.json", lambda d: d.__setitem__(invite["id"], invite))
+        return {k: v for k, v in invite.items() if k != "hash"} | {"status": "open"}, code
+
+    def delete_invite(self, invite_id: str) -> None:
+        def apply(d: dict) -> None:
+            if d.pop(invite_id, None) is None:
+                raise KeyError(invite_id)
+
+        self.store.update("invites.json", apply)
+
+    def find_invite(self, code: str) -> dict | None:
+        """An invite that can still be used."""
+        want = _hash(code)
+        for i in self.store.read("invites.json").values():
+            if hmac.compare_digest(i["hash"], want):
+                if i.get("used_by") or i["expires_at"] < time.time():
+                    return None
+                return i
+        return None
+
+    def use_invite(self, invite_id: str, username: str) -> None:
+        def apply(d: dict) -> None:
+            i = d.get(invite_id)
+            if i is None or i.get("used_by"):
+                raise ValueError("That invite link was just used. Ask for a new one.")
+            i["used_by"], i["used_at"] = username, time.time()
+
+        self.store.update("invites.json", apply)
+
+
+# ------------------------------------------------------------------ the Home API
+
+
+def home_app(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
+) -> None:
+    """Only the installed Home app, with its own key."""
+    if credentials is None or not request.app.state.apps.is_home_key(credentials.credentials):
+        raise HTTPException(401, "Only the Home app can call this.")
+
+
+home = APIRouter(prefix="/api/home", dependencies=[Depends(home_app)])
+admin = APIRouter(prefix="/api/signup", dependencies=[Depends(require_admin)])
+
+
+def _user(request: Request, user_id: str) -> dict:
+    user = request.app.state.accounts.get(user_id)
+    if user is None:
+        raise HTTPException(404, "That account no longer exists.")
+    return {k: user[k] for k in ("id", "username", "role")}
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=200)
+    client: str = Field(default="", max_length=100)  # the person's address, as Home saw it
+
+
+@home.post("/login")
+async def home_login(request: Request, body: LoginIn) -> dict:
+    accounts = request.app.state.accounts
+    client = f"home:{body.client}"
+    if accounts.throttled(client):
+        raise HTTPException(429, "Too many failed sign-ins. Wait a few minutes and try again.")
+    user = accounts.authenticate(body.username, body.password)
+    if user is None:
+        accounts.failed(client)
+        raise HTTPException(401, "Wrong username or password.")
+    return {"user": {k: user[k] for k in ("id", "username", "role")}}
+
+
+@home.get("/signup")
+async def home_signup_info(request: Request, invite: str = "") -> dict:
+    """Whether people can sign up, and what an invite link gives."""
+    signup: Signup = request.app.state.signup
+    mode = signup.mode()
+    found = signup.find_invite(invite) if invite and mode != "off" else None
+    return {"mode": mode, "invite": {"role": found["role"]} if found else None,
+            "invite_valid": bool(found) if invite else None,
+            "min_password": MIN_PASSWORD}  # fmt: skip
+
+
+class SignupIn(BaseModel):
+    username: str = Field(min_length=1, max_length=32)
+    password: str = Field(min_length=1, max_length=200)
+    invite: str = Field(default="", max_length=100)
+    client: str = Field(default="", max_length=100)
+
+
+@home.post("/signup", status_code=201)
+async def home_signup(request: Request, body: SignupIn) -> dict:
+    accounts = request.app.state.accounts
+    signup: Signup = request.app.state.signup
+    client = f"signup:{body.client}"
+    if accounts.throttled(client):
+        raise HTTPException(429, "Too many tries from here. Wait a few minutes and try again.")
+    mode = signup.mode()
+    invite = signup.find_invite(body.invite) if body.invite else None
+    if mode == "off":
+        raise HTTPException(403, "Signing up is off. Ask an admin to add you.")
+    if body.invite and invite is None:
+        accounts.failed(client)
+        raise HTTPException(400, "That invite link has expired or was used. Ask for a new one.")
+    if mode == "invite" and invite is None:
+        raise HTTPException(403, "You need an invite link to sign up. Ask an admin for one.")
+    role = invite["role"] if invite else "member"
+    accounts.failed(client)  # counts signups too, so one address can't make hundreds
+    try:
+        if invite:
+            signup.use_invite(invite["id"], body.username.strip())
+        user = accounts.create(body.username, body.password, role)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"user": {k: user[k] for k in ("id", "username", "role")}}
+
+
+@home.get("/users/{user_id}")
+async def home_user(request: Request, user_id: str) -> dict:
+    """Is this person still here, and with which role (Home checks now and then)."""
+    return {"user": _user(request, user_id)}
+
+
+class PasswordIn(BaseModel):
+    current: str = Field(min_length=1, max_length=200)
+    new: str = Field(min_length=1, max_length=200)
+
+
+@home.put("/users/{user_id}/password")
+async def home_password(request: Request, user_id: str, body: PasswordIn) -> dict:
+    accounts = request.app.state.accounts
+    user = accounts.get(user_id)
+    if user is None:
+        raise HTTPException(404, "That account no longer exists.")
+    if not verify_password(body.current, user["password"]):
+        accounts.failed(f"home:{user_id}")
+        raise HTTPException(400, "Your current password isn't right.")
+    try:
+        accounts.update(user_id, password=body.new)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True}
+
+
+@home.get("/apps")
+async def home_apps(request: Request, user_id: str) -> dict:
+    """The apps this person can open, with where to find them."""
+    me = _user(request, user_id)
+    manager = request.app.state.apps
+    try:
+        states = await manager.status()
+    except DockerError:  # list the apps without their state
+        states = {}
+    gateway = request.app.state.gateway
+    ports = gateway.ports()
+    apps = []
+    for a in request.app.state.store.apps().values():
+        m = a.manifest
+        if m.home:
+            continue
+        state = states.get(a.id) or {}
+        apps.append({
+            "id": a.id, "name": m.name, "description": m.description, "icon": m.icon,
+            "running": state.get("state") == "running",
+            "port": a.host_port, "https_port": a.https_host_port,
+            "gateway_port": ports.get(a.id),
+            "internal_url": f"http://{a.id}:{m.port}",
+            "accounts": manager.uses_identity(a.id),
+            "files": m.files if manager.uses_identity(a.id) else None,
+        })  # fmt: skip
+    return {
+        "user": me,
+        "apps": sorted(apps, key=lambda x: x["name"].lower()),
+        "gateway": {"hub_port": ports.get("hub"), "names": gateway.names()} if ports else None,
+        "hub_port": request.app.state.settings.public_port,
+    }
+
+
+class TokenIn(BaseModel):
+    user_id: str = Field(max_length=64)
+    app_id: str = Field(max_length=64)
+    kind: str = Field(pattern="^(open|access)$")
+
+
+@home.post("/tokens")
+async def home_token(request: Request, body: TokenIn) -> dict:
+    """``open``: what the Open button passes the app (a sign-in token, or the key of an older
+    app). ``access``: a 5-minute token for calling the app's API as the person."""
+    me = _user(request, body.user_id)
+    manager = request.app.state.apps
+    try:
+        if body.kind == "open":
+            return manager.sign_in(body.app_id, me["id"], me["username"], me["role"])
+        return {"access": manager.access(body.app_id, me["id"], me["username"], me["role"])}
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+# ------------------------------------------------------------------ for admins
+
+
+def _home_info(request: Request) -> dict | None:
+    app = request.app.state.apps.home()
+    if app is None:
+        return None
+    return {"port": app.host_port, "https_port": app.https_host_port,
+            "gateway_port": request.app.state.gateway.ports().get(app.id)}  # fmt: skip
+
+
+@admin.get("")
+async def signup_settings(request: Request) -> dict:
+    signup: Signup = request.app.state.signup
+    return {"mode": signup.mode(), "invites": signup.invites(), "home": _home_info(request)}
+
+
+class ModeIn(BaseModel):
+    mode: str
+
+
+@admin.put("")
+async def set_signup(request: Request, body: ModeIn) -> dict:
+    try:
+        request.app.state.signup.set_mode(body.mode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return await signup_settings(request)
+
+
+class InviteIn(BaseModel):
+    role: str = "member"
+    days: int = Field(default=INVITE_DAYS, ge=1, le=30)
+    note: str = Field(default="", max_length=100)
+
+
+@admin.post("/invites", status_code=201)
+async def create_invite(
+    request: Request, body: InviteIn, user: User = Depends(require_admin)
+) -> dict:
+    """A link someone opens in Home to sign up. The code is shown only now."""
+    try:
+        invite, code = request.app.state.signup.create_invite(
+            body.role, body.days, user.username, body.note
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"invite": invite, "code": code, "home": _home_info(request)}
+
+
+@admin.delete("/invites/{invite_id}", status_code=204)
+async def delete_invite(request: Request, invite_id: str) -> None:
+    try:
+        request.app.state.signup.delete_invite(invite_id)
+    except KeyError:
+        raise HTTPException(404, "No such invite") from None

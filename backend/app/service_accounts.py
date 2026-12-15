@@ -52,7 +52,13 @@ REQUEST_WINDOW = 600
 
 
 HUB = "hub"  # the hub itself, as an "app" an account can be given (scopes in app.scopes)
-HUB_VIEW = {"id": HUB, "name": "Hub", "port": None, "installed": True, "supported": True}
+HUB_VIEW = {
+    "id": HUB,
+    "name": "Admin Dashboard",
+    "port": None,
+    "installed": True,
+    "supported": True,
+}
 
 
 class ServiceAccountError(ValueError):
@@ -451,7 +457,9 @@ class ServiceAccounts:
             wanted = (account["apps"].get(HUB) or {}).get("scopes")
             unknown = SCOPES.known(wanted)[1] if wanted is not None else []
             granted = ", ".join(_granted(HUB, account["apps"].get(HUB))) or "nothing"
-            notes = [f"The hub has no scope {s}" for s in unknown] + [f"Hub: {granted}."]
+            notes = [f"The Admin Dashboard has no scope {s}" for s in unknown] + [
+                f"Admin Dashboard: {granted}."
+            ]
             return {"ok": True, "error": None, "at": time.time(), "notes": notes}
         target = self._target(app_id)
         if target is None:

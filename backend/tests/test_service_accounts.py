@@ -205,7 +205,7 @@ def test_scopes(hub, github, docker):
     assert r.status_code == 201, r.text
     key, account = r.json()["key"], r.json()["account"]
     hub_sync = next(a for a in account["apps"] if a["id"] == "hub")["sync"]
-    assert "The hub has no scope fly:read" in hub_sync["notes"]
+    assert "The Admin Dashboard has no scope fly:read" in hub_sync["notes"]
     pushed = github.service_calls[-1]
     assert pushed[1] == "tasks" and pushed[3]["grants"]["scopes"] == ["tasks:read"]
     me = {"Authorization": f"Bearer {key}"}
