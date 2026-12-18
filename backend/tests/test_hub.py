@@ -247,6 +247,11 @@ def test_external_ai_platform_and_rewire_on_update(client, docker, github):
 
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
+    env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    assert env["AMY_AI_URL"] == "http://ai-platform:8484"
+    assert docker.containers["amy-tavern"]["state"] == "running"
+    history = client.get("/api/apps/tavern/history", headers=AUTH).json()["events"]
+    assert history[0]["kind"] == "connected" and "AI Platform" in history[0]["detail"]
     client.post("/api/apps/tavern/update", headers=AUTH)
     wait_job(client, "tavern")
     env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
@@ -561,3 +566,27 @@ def test_own_frontend_in_a_volume(client, docker):
             "ReadOnly": True} in mounts  # fmt: skip
     client.delete("/api/apps/ai-platform?delete_data=true", headers=AUTH)
     assert "amy-ai-platform-frontend" in docker.volumes_removed
+
+
+def test_stopped_apps_are_connected_but_stay_stopped(client, docker, github):
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    github.ai_platforms["http://192.168.1.10:8484"] = "amy-existing"
+    client.put("/api/settings/ai", headers=AUTH,
+               json={"url": "http://192.168.1.10:8484", "key": "amy-existing"})  # fmt: skip
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    wait_job(client, "tavern")
+    client.post("/api/apps/tavern/stop", headers=AUTH)
+
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    assert wait_job(client, "ai-platform")["phase"] == "Installed"
+    tavern = docker.containers["amy-tavern"]
+    env = dict(e.split("=", 1) for e in tavern["config"]["Env"])
+    ai_env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
+    assert env["AMY_AI_URL"] == "http://ai-platform:8484"
+    assert env["AMY_AI_KEY"] == ai_env["AMY_API_KEY"]
+    assert tavern["state"] != "running"
+
+    client.post("/api/apps/ai-platform/update", headers=AUTH)
+    wait_job(client, "ai-platform")
+    events = client.get("/api/apps/tavern/history", headers=AUTH).json()["events"]
+    assert [e["kind"] for e in events].count("connected") == 1

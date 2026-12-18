@@ -336,6 +336,7 @@ class AppManager:
             self.store.save_app(app)
             job.phase = "Starting"
             await self.docker.start(self.container(app.id))
+            await self._wire_dependents(app, job)
             job.phase = "Installed"
             self._connect_soon(app)
         except (DockerError, AppError) as exc:
@@ -568,6 +569,7 @@ class AppManager:
                 await self._create(app, job)
                 self.store.save_app(app)
                 await self.docker.start(self.container(app_id))
+                await self._wire_dependents(app, job)
                 job.phase = "Updated"
                 self._connect_soon(app)
                 await self.prune_images()
@@ -590,6 +592,68 @@ class AppManager:
 
         self._spawn(run())
         return job
+
+    async def wire_dependents(self, provider: InstalledApp) -> list[str]:
+        """Connect installed apps to the services ``provider`` offers, when they use one and
+        aren't connected to it yet (it was installed after them, or an update added it).
+        Their containers are made again with the new settings; data is kept, and an app that
+        was stopped stays stopped. Returns the ids of the apps that were connected."""
+        connected = []
+        for app in list(self.store.apps().values()):
+            if app.id == provider.id or app.id in self.removing:
+                continue
+            if app.id in self.jobs and not self.jobs[app.id].done:
+                continue
+            others = {k: v for k, v in self.store.apps().items() if k != app.id}
+            changes: dict[str, str] = {}
+            names = []
+            for name, req in app.manifest.requires.items():
+                if name not in provider.manifest.provides:
+                    continue
+                endpoint = self.service(name, others)
+                if endpoint is None:
+                    continue
+                if (app.env.get(req.url_env), app.env.get(req.key_env)) != (
+                    endpoint.url,
+                    endpoint.key,
+                ):
+                    changes[req.url_env], changes[req.key_env] = endpoint.url, endpoint.key
+                    names.append(name)
+            if not changes:
+                continue
+            try:
+                info = await self.docker.inspect(self.container(app.id))
+                running = bool(info and (info.get("State") or {}).get("Running"))
+                app.env = {**app.env, **changes}
+                self.store.save_app(app)
+                if info is not None:
+                    await self._create(app, Job(app.id, "connect"))
+                    if running:
+                        await self.docker.start(self.container(app.id))
+                        self._connect_soon(app)
+            except (DockerError, AppError) as exc:
+                self.record(
+                    app.id,
+                    "connect failed",
+                    f"Couldn't connect it to {provider.manifest.name}: {exc}",
+                )
+                continue
+            self.record(
+                app.id,
+                "connected",
+                f"Connected to {', '.join(names)} from {provider.manifest.name}",
+            )
+            connected.append(app.id)
+        return connected
+
+    async def _wire_dependents(self, provider: InstalledApp, job: Job) -> None:
+        if not provider.manifest.provides:
+            return
+        job.phase = "Connecting other apps"
+        try:
+            await self.wire_dependents(provider)
+        except Exception:  # noqa: BLE001
+            log.exception("Couldn't connect other apps to %s", provider.id)
 
     async def _missing(self, app_id: str) -> bool:
         try:
