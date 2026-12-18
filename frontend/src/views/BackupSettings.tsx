@@ -50,7 +50,6 @@ export function BackupSettings({ api, onError }: { api: Api; onError: (e: unknow
     });
   }, [load]);
 
-  // While a backup runs, follow its progress.
   useEffect(() => {
     if (!status?.running) return;
     const t = window.setTimeout(() => void load(), 1500);

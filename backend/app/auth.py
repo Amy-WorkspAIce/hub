@@ -29,10 +29,9 @@ SESSION_DAYS = 30
 ROLES = ("admin", "member")
 USERNAME = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
 MIN_PASSWORD = 8
-# Cookie-authenticated changes must carry this header: a cross-site page can't add it.
 CSRF_HEADER = "x-amy-hub"
 MAX_FAILURES = 5
-FAILURE_WINDOW = 300  # seconds
+FAILURE_WINDOW = 300
 
 _bearer = HTTPBearer(auto_error=False)
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
@@ -67,7 +66,6 @@ class User:
 
     @property
     def is_admin(self) -> bool:
-        # A service account got here only through its scopes (app.scopes): what it may do.
         return self.role in ("admin", "service")
 
     def public(self) -> dict:
@@ -81,8 +79,6 @@ class Accounts:
     def __init__(self, store: Store):
         self.store = store
         self._failures: dict[str, list[float]] = {}
-
-    # ------------------------------------------------------------- users
 
     def _users(self) -> dict:
         return self.store.read("users.json")
@@ -167,8 +163,6 @@ class Accounts:
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"Passwords need at least {MIN_PASSWORD} characters.")
 
-    # ------------------------------------------------------------- sign-in
-
     def throttled(self, client: str) -> bool:
         now = time.time()
         recent = [t for t in self._failures.get(client, []) if now - t < FAILURE_WINDOW]
@@ -181,13 +175,9 @@ class Accounts:
     def authenticate(self, username: str, password: str) -> dict | None:
         user = self.find(username)
         if user is None:
-            verify_password(
-                password, hash_password("timing-equalizer")
-            )  # same cost as a real check
+            verify_password(password, hash_password("timing-equalizer"))
             return None
         return user if verify_password(password, user["password"]) else None
-
-    # ------------------------------------------------------------- sessions
 
     def start_session(self, user_id: str) -> str:
         token = secrets.token_urlsafe(32)
@@ -218,9 +208,6 @@ class Accounts:
                 del d[h]
 
         self.store.update("sessions.json", apply)
-
-
-# ------------------------------------------------------------- dependencies
 
 
 def current_user(

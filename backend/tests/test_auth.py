@@ -27,13 +27,13 @@ def test_first_run_setup_needs_the_api_key_once(client):
         "/api/auth/setup", json={"api_key": "nope", "username": "alex", "password": "correct horse"}
     )
     assert bad.status_code == 401
-    assert setup_admin(client, "short").status_code == 400  # password rules
+    assert setup_admin(client, "short").status_code == 400
     r = setup_admin(client)
     assert r.status_code == 200 and r.json()["user"]["role"] == "admin"
     assert "amy_hub_session" in r.cookies
     status = client.get("/api/auth/status").json()
     assert status["setup_required"] is False and status["user"]["username"] == "alex"
-    assert setup_admin(client).status_code == 409  # only once
+    assert setup_admin(client).status_code == 409
 
 
 def test_login_logout_and_rate_limit(client):
@@ -46,7 +46,7 @@ def test_login_logout_and_rate_limit(client):
         ).status_code
         == 200
     )
-    assert client.get("/api/apps").status_code == 200  # the cookie signs requests
+    assert client.get("/api/apps").status_code == 200
     client.post("/api/auth/logout")
     for _ in range(5):
         assert (
@@ -132,7 +132,7 @@ def test_user_management_and_last_admin(client):
 
 def test_change_own_password_ends_other_sessions(client, make_client):
     setup_admin(client)
-    with make_client() as other:  # a second browser, signed in as the same user
+    with make_client() as other:
         other.post("/api/auth/login", json={"username": "alex", "password": "correct horse"})
         assert other.get("/api/apps").status_code == 200
         bad = client.put(
@@ -145,8 +145,8 @@ def test_change_own_password_ends_other_sessions(client, make_client):
             json={"current": "correct horse", "new": "brand new pass"},
         )
         assert ok.status_code == 200
-        assert client.get("/api/apps").status_code == 200  # this browser stays signed in
-        assert other.get("/api/apps").status_code == 401  # the other one is signed out
+        assert client.get("/api/apps").status_code == 200
+        assert other.get("/api/apps").status_code == 401
 
 
 def test_open_signs_members_in_with_their_account(client, docker, github):
@@ -191,9 +191,7 @@ def test_open_signs_members_in_with_their_account(client, docker, github):
     assert claims["aud"] == "tavern" and claims["name"] == "sam" and claims["role"] == "member"
     assert 0 < claims["exp"] - time.time() <= 120
     assert client.get("/api/apps/tavern/credentials").status_code == 403
-    # Older apps still open with their key.
     assert client.get("/api/apps/ai-platform/sign-in").json()["key"].startswith("amy-")
-    # The hub's API key isn't a person.
     client.post("/api/auth/logout")
     assert client.get("/api/apps/tavern/sign-in", headers=AUTH).status_code == 400
     assert (

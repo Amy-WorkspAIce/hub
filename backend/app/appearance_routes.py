@@ -55,7 +55,6 @@ async def theme(request: Request, app: str | None = None) -> JSONResponse:
         },
         "account_url": f"{base}/account",
         "signed_in": user is not None,
-        # Parts the admin turned on or off for this app (AMY-87); apps hide what's off.
         "features": request.app.state.apps.feature_map(app),
     }
     headers = {"Cache-Control": "no-store", "Vary": "Origin, Cookie"}
@@ -71,7 +70,6 @@ async def logo(request: Request) -> FileResponse:
     if found is None:
         raise HTTPException(404, "No logo")
     path, mime = found
-    # An SVG opened on its own could run scripts on the hub's origin: sandbox it.
     headers = {
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
@@ -83,9 +81,6 @@ async def logo(request: Request) -> FileResponse:
 @public.get("/appearance/choices")
 async def choices() -> dict:
     return appearance.choices()
-
-
-# ------------------------------------------------------------------ your own
 
 
 class ThemeBody(BaseModel):
@@ -113,9 +108,6 @@ async def set_own_theme(
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"own": own, "default": a.settings()["default"]}
-
-
-# ------------------------------------------------------------------ the suite (admins)
 
 
 class SuiteBody(BaseModel):

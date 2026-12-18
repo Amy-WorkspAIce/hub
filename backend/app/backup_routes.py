@@ -90,7 +90,7 @@ class GitHubSettings(BaseModel):
     enabled: bool
     repo: str = ""
     apps: list[str] = []
-    token: str | None = None  # None keeps the saved one
+    token: str | None = None
 
 
 @admin.put("/github")

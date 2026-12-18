@@ -296,7 +296,6 @@ const reads = (scopes: ScopeInfo[]) => scopes.filter((s) => !s.write).map((s) =>
 
 /** What the account may do in one app (AMY-116): presets, then a checklist of its scopes. Write scopes are marked as changes. */
 function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: Record<string, unknown>; onChange: (g: Record<string, unknown>) => void }) {
-  // Older grants without scopes: the app keeps what it allowed before; show them unticked until chosen.
   const chosen = new Set(Array.isArray(grant.scopes) ? (grant.scopes as string[]) : []);
   const all = scopes.map((s) => s.id);
   const readIds = reads(scopes);
@@ -391,7 +390,6 @@ async function copy(text: string) {
   if (navigator.clipboard && window.isSecureContext) {
     await navigator.clipboard.writeText(text);
   } else {
-    // Plain http on the LAN: browsers don't allow clipboard access, so show it to copy.
     window.prompt("Select and copy the key:", text);
   }
 }

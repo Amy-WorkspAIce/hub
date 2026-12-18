@@ -38,22 +38,17 @@ TAVERN_MANIFEST = {
 class FakeDocker:
     def __init__(self, runtimes: dict | None = None, used_ports: list[int] | None = None):
         self.containers: dict[str, dict] = {}
-        self.missing_paths: set[str] = set()  # bind mounts whose host path doesn't exist
+        self.missing_paths: set[str] = set()
         self.networks: set[str] = set()
         self.volumes_removed: list[str] = []
         self.pulls: list[tuple[str, str, dict | None]] = []
         self.runtimes = runtimes or {"runc": {}}
         self.pull_error: str | None = None
-        # Starting a container fails with this (e.g. the GPU driver isn't loaded yet).
         self.start_error: str | None = None
-        # The next N container creates fail (e.g. an update cut short).
         self.create_failures = 0
-        # image id -> RepoDigests (what Docker recorded when it pulled the image)
         self.repo_digests: dict[str, list[str]] = {}
-        # Untagged images (GET /images/json?filters=dangling) and the ones deleted.
         self.dangling: list[dict] = []
         self.images_removed: list[str] = []
-        # Containers the hub didn't create, holding host ports.
         self.foreign = [
             {"Names": ["/other"], "Labels": {}, "State": "running", "Ports": [{"PublicPort": p}]}
             for p in used_ports or []
@@ -213,20 +208,16 @@ class FakeGitHub:
             "Amy-WorkspAIce/tavern": TAVERN_MANIFEST,
         }
         self.down = False
-        self.ai_platforms: dict[str, str] = {}  # external AI Platform url -> key
-        self.registry: dict[str, str] = {}  # "repo:tag" -> latest digest on ghcr.io
-        # The AI Platform's connectors API: (method, app id, body, Authorization) per call.
+        self.ai_platforms: dict[str, str] = {}
+        self.registry: dict[str, str] = {}
         self.connector_calls: list[tuple[str, str, dict | None, str | None]] = []
         self.ai_down = False
-        # Apps' service account API: (method, host, account id, body, Authorization) per call.
         self.service_calls: list[tuple[str, str, str, dict | None, str | None]] = []
-        self.health_versions: dict[str, str] = {}  # app host -> version its /health reports
-        # Apps' backup API (AMY-63): host -> archive it returns; restores received; export zips.
+        self.health_versions: dict[str, str] = {}
         self.backups: dict[str, bytes] = {}
         self.restores: list[tuple[str, bytes, str | None]] = []
         self.exports: dict[str, bytes] = {}
-        self.old_apps: set[str] = set()  # hosts on versions without backups: 404
-        # A private repo for Copy to GitHub (AMY-64): a tiny in-memory git.
+        self.old_apps: set[str] = set()
         self.git = FakeGit("alex/amy-copy")
 
     def transport(self) -> httpx.MockTransport:
@@ -306,9 +297,9 @@ class FakeGit:
         self.full = full
         self.private = True
         self.blobs: dict[str, bytes] = {}
-        self.trees: dict[str, dict[str, str]] = {}  # tree sha -> {path: blob sha}
-        self.commits: dict[str, dict] = {}  # sha -> {tree, parents, message}
-        self.head: str | None = None  # an empty repo until the first commit
+        self.trees: dict[str, dict[str, str]] = {}
+        self.commits: dict[str, dict] = {}
+        self.head: str | None = None
         self.blob_uploads = 0
 
     def files(self) -> dict[str, bytes]:
@@ -321,7 +312,7 @@ class FakeGit:
     def _sha(text: str) -> str:
         import hashlib
 
-        return hashlib.sha1(text.encode()).hexdigest()  # noqa: S324 - a fake
+        return hashlib.sha1(text.encode()).hexdigest()  # noqa: S324
 
     def _tree(self, entries: dict[str, str]) -> str:
         sha = self._sha(json.dumps(sorted(entries.items())))

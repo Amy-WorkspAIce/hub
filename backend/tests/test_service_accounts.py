@@ -101,14 +101,14 @@ def test_requests_off_by_default_then_approved(hub, github):
     r = hub.post("/api/service-account-requests", json=ask)
     assert r.status_code == 202, r.text
     rid = r.json()["id"]
-    assert hub.post("/api/service-account-requests", json=ask).status_code == 409  # same key
+    assert hub.post("/api/service-account-requests", json=ask).status_code == 409
 
     bearer = {"Authorization": f"Bearer {key}"}
     assert hub.get("/api/service-accounts/me", headers=bearer).json()["status"] == "pending"
     listing = hub.get("/api/service-accounts", headers=AUTH).json()
     assert listing["requests"][0]["name"] == "Claude" and key not in json.dumps(listing)
     assert "key_hash" not in json.dumps(listing)
-    assert github.service_calls == []  # nothing reaches the apps before approval
+    assert github.service_calls == []
 
     account = hub.post(f"/api/service-account-requests/{rid}/approve", headers=AUTH, json={}).json()
     assert account["source"] == "request" and account["created_by"] == "API key"
@@ -129,7 +129,6 @@ def test_denied_request_and_unknown_keys(hub):
     other = {"Authorization": "Bearer amy_" + secrets.token_urlsafe(32)}
     assert hub.get("/api/service-accounts/me", headers=other).status_code == 401
     assert hub.get("/api/service-accounts/me").status_code == 401
-    # requesters can't use the admin routes with their key
     assert hub.get("/api/service-accounts", headers=bearer).status_code == 401
 
 
@@ -153,7 +152,7 @@ def test_read_only_hub_status(hub, github, docker):
     assert r.status_code == 201, r.text
     key, account = r.json()["key"], r.json()["account"]
     assert {a["id"]: a["sync"]["ok"] for a in account["apps"]} == {"hub": True, "tasks": True}
-    assert [c[1] for c in github.service_calls] == ["tasks"]  # nothing is pushed for the hub
+    assert [c[1] for c in github.service_calls] == ["tasks"]
     me = {"Authorization": f"Bearer {key}"}
 
     apps = hub.get("/api/apps", headers=me)
@@ -161,9 +160,7 @@ def test_read_only_hub_status(hub, github, docker):
     tasks = apps.json()["apps"][0]
     assert tasks["id"] == "tasks" and tasks["version"] == "0.13.0" and tasks["state"] == "running"
     assert "settings" not in tasks
-    assert (
-        "settings" in hub.get("/api/apps", headers=AUTH).json()["apps"][0]
-    )  # people still see them
+    assert "settings" in hub.get("/api/apps", headers=AUTH).json()["apps"][0]
     assert hub.get("/api/system", headers=me).status_code == 200
     assert hub.get("/api/apps/history", headers=me).status_code == 200
     assert hub.get("/api/apps/tasks/history", headers=me).status_code == 200
@@ -175,7 +172,6 @@ def test_read_only_hub_status(hub, github, docker):
     assert "started on 8530" in logs
     assert "amy-AbCd" in hub.get("/api/apps/tasks/logs", headers=AUTH).json()["logs"]
 
-    # Nothing that changes or reveals settings.
     for method, path in [("POST", "/api/apps/tasks/stop"), ("POST", "/api/apps/update-all"),
                          ("DELETE", "/api/apps/tasks"), ("GET", "/api/settings"),
                          ("GET", "/api/apps/tasks/credentials"), ("GET", "/api/catalog"),
@@ -183,7 +179,6 @@ def test_read_only_hub_status(hub, github, docker):
         assert hub.request(method, path, headers=me).status_code in (401, 403), (method, path)
     assert docker.containers["amy-tasks"]["state"] == "running"
 
-    # Without the hub grant, the key reads nothing here.
     hub.put(f"/api/service-accounts/{account['id']}", headers=AUTH, json={"apps": {"tasks": {}}})
     assert hub.get("/api/apps", headers=me).status_code == 401
 

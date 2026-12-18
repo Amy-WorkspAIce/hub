@@ -16,14 +16,10 @@ from app.docker import DockerError
 from app.store import InstalledApp, Store
 
 public = APIRouter()
-# Any signed-in user: see and open apps.
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
-# Admins (or the API key): everything that changes the hub or reveals its settings.
 admin = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
-# Reading status: people as above, plus service accounts given the hub (read-only).
 status = APIRouter(prefix="/api")
 
-# What looks like a key or token, blanked out of logs shown to service accounts.
 SECRET = re.compile(
     r"(amy[-_][kK]?-?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|hf_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]{10,}"
@@ -66,9 +62,6 @@ def _job(job: Job | None) -> dict | None:
     }
 
 
-# ------------------------------------------------------------------ system
-
-
 @status.get("/system", dependencies=[Depends(status_user)])
 async def system(request: Request) -> dict:
     docker = request.app.state.docker
@@ -85,9 +78,6 @@ async def system(request: Request) -> dict:
         "github": {"org": settings.github_org, "topic": settings.app_topic},
         "apps_dir": settings.apps_dir or None,
     }
-
-
-# ------------------------------------------------------------------ catalog
 
 
 @admin.get("/catalog")
@@ -133,9 +123,6 @@ async def _find(request: Request, app_id: str):
     return None
 
 
-# ------------------------------------------------------------------ apps
-
-
 def _public_app(
     app: InstalledApp, state: dict | None, job: Job | None, update: dict | None = None
 ) -> dict:
@@ -155,7 +142,6 @@ def _public_app(
         "gpu": app.gpu,
         "provides": list(m.provides),
         "has_key": bool(m.own_key_env() and app.env.get(m.own_key_env() or "")),
-        # Open signs people in with their own account (else it hands over the app's key).
         "accounts": bool(m.identity_env and app.env.get(m.identity_env)),
         "requires": list(m.requires),
         "settings": {
@@ -221,7 +207,6 @@ async def list_apps(request: Request, user: User = Depends(status_user)) -> dict
         _public_app(a, states.get(a.id), manager.jobs.get(a.id), manager.updates.get(a.id))
         for a in installed.values()
     ]
-    # Installs in progress (not saved until the container exists).
     pending = [
         {"id": app_id, "job": _job(job)}
         for app_id, job in manager.jobs.items()
@@ -230,7 +215,7 @@ async def list_apps(request: Request, user: User = Depends(status_user)) -> dict
     versions = await _versions(manager, installed, states)
     for a in apps:
         a["version"] = versions.get(a["id"])
-    if user.role == "service":  # a service account: state and versions, not settings
+    if user.role == "service":
         for a in apps:
             a.pop("settings", None)
     gateway = request.app.state.gateway
@@ -393,9 +378,6 @@ async def logs(
     except DockerError as exc:
         raise HTTPException(502, str(exc)) from exc
     return {"logs": redact(text) if user.role == "service" else text}
-
-
-# ------------------------------------------------------------------ settings
 
 
 @admin.get("/settings")

@@ -21,3 +21,8 @@ GitHub, installs them as containers through the Docker Engine API, and wires the
   `frontend/public/brand/` are vendored copies (see `frontend/src/brand/README.md`); style with
   brand tokens, no emoji in the UI (`src/icons.tsx`). Name: `Amy-WorkspAIce`.
 - License is AGPL-3.0; only add dependencies with compatible licenses.
+- **No comments in code** (ADR-0018). Explain with clear names, and Python docstrings or JSDoc
+  on declarations. A workaround, to-do or known limit goes on a card in the AMY backlog, never
+  in a comment. Linter directives (`# noqa`, `# type: ignore`, `// @ts-expect-error`) are fine.
+  CI enforces it: `python scripts/no_comments.py` (Python, YAML, TOML, shell, Dockerfiles) and
+  `node ../scripts/no-comments.mjs` from `frontend/` (TS, JS, CSS, HTML).

@@ -30,7 +30,7 @@ from app.store import Store
 
 MODES = ("off", "invite", "open")
 INVITE_DAYS = 7
-SIGNUPS_PER_WINDOW = 5  # signups (and bad invite codes) per client address per 5 minutes
+SIGNUPS_PER_WINDOW = 5
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -107,9 +107,6 @@ class Signup:
         self.store.update("invites.json", apply)
 
 
-# ------------------------------------------------------------------ the Home API
-
-
 def home_app(
     request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
 ) -> None:
@@ -132,7 +129,7 @@ def _user(request: Request, user_id: str) -> dict:
 class LoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=200)
-    client: str = Field(default="", max_length=100)  # the person's address, as Home saw it
+    client: str = Field(default="", max_length=100)
 
 
 @home.post("/login")
@@ -183,7 +180,7 @@ async def home_signup(request: Request, body: SignupIn) -> dict:
     if mode == "invite" and invite is None:
         raise HTTPException(403, "You need an invite link to sign up. Ask an admin for one.")
     role = invite["role"] if invite else "member"
-    accounts.failed(client)  # counts signups too, so one address can't make hundreds
+    accounts.failed(client)
     try:
         if invite:
             signup.use_invite(invite["id"], body.username.strip())
@@ -227,7 +224,7 @@ async def home_apps(request: Request, user_id: str) -> dict:
     manager = request.app.state.apps
     try:
         states = await manager.status()
-    except DockerError:  # list the apps without their state
+    except DockerError:
         states = {}
     gateway = request.app.state.gateway
     ports = gateway.ports()
@@ -272,9 +269,6 @@ async def home_token(request: Request, body: TokenIn) -> dict:
         return {"access": manager.access(body.app_id, me["id"], me["username"], me["role"])}
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
-
-
-# ------------------------------------------------------------------ for admins
 
 
 def _home_info(request: Request) -> dict | None:

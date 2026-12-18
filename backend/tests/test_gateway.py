@@ -16,7 +16,6 @@ SOCKET = "/var/run/tailscale/tailscaled.sock"
 
 @pytest.fixture
 def hub(tmp_path, make_client, docker, github):
-    # The hub's own container, so it can find itself on the suite network.
     docker.containers["amy-hub"] = {
         "config": {"HostConfig": {"PortBindings": {"8480/tcp": [{"HostPort": "8480"}]}},
                    "Labels": {}, "Env": []},
@@ -57,9 +56,8 @@ def test_turn_on_with_lan_and_tailscale(hub, docker, tmp_path):
     assert set(cfg["HostConfig"]["PortBindings"]) == {"9480/tcp", "9530/tcp"}
     mounts = {m["Target"]: m for m in cfg["HostConfig"]["Mounts"]}
     assert mounts["/data"]["Source"] == "amy-gateway-data"
-    assert mounts[SOCKET]["ReadOnly"] is True  # Tailscale certificates
+    assert mounts[SOCKET]["ReadOnly"] is True
     assert "amy-suite" in cfg["NetworkingConfig"]["EndpointsConfig"]
-    # No admin endpoint reachable from the network.
     text = caddyfile(docker)
     assert "admin localhost:2019" in text and "default_sni 192.168.50.132" in text
     assert "https://192.168.50.132:9530, https://tower.local:9530 {\n\ttls internal\n" \
@@ -72,7 +70,6 @@ def test_turn_on_with_lan_and_tailscale(hub, docker, tmp_path):
                                "names": ["192.168.50.132", "tower.local", "tower.tail1234.ts.net"]}  # fmt: skip
     assert apps["apps"][0]["gateway_port"] == 9530
 
-    # Settings that didn't change leave the running gateway alone.
     docker.containers["amy-gateway"]["marker"] = True
     hub.put("/api/gateway", headers=AUTH, json={
         "enabled": True, "lan_names": ["192.168.50.132", "tower.local"],
@@ -87,7 +84,7 @@ def test_new_and_removed_apps_get_and_lose_ports(hub, docker):
     assert wait_job(hub, "docs")["error"] is None
     import time
 
-    for _ in range(100):  # the started hook runs in the background
+    for _ in range(100):
         if "9500/tcp" in docker.containers["amy-gateway"]["config"]["HostConfig"]["PortBindings"]:
             break
         time.sleep(0.05)
@@ -131,6 +128,6 @@ def test_ca_certificate(hub, docker):
     hub.put("/api/gateway", headers=AUTH, json={"enabled": True, "lan_names": ["10.0.0.5"]})
     pem = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
     docker.containers["amy-gateway"]["files"] = {"/data/caddy/pki/authorities/local/root.crt": pem}
-    r = hub.get("/api/gateway/ca.crt")  # public: anyone installing it on a device
+    r = hub.get("/api/gateway/ca.crt")
     assert r.status_code == 200 and r.content == pem
     assert r.headers["content-type"].startswith("application/x-x509-ca-cert")

@@ -64,7 +64,6 @@ def create_app(
         await app.state.docker.close()
         await app.state.http.aclose()
 
-    # A hub restore staged from Settings > Backups is swapped in before the data is read.
     restored = apply_pending_restore(settings.data_dir, exclude=["backups"])
     if restored:
         logging.getLogger(__name__).info("Restored the hub's data from a backup")
@@ -117,8 +116,8 @@ async def _join_network(app: FastAPI) -> None:
         if await app.state.apps.join_suite_network():
             await app.state.apps.connect_apps()
         if app.state.gateway.config()["enabled"]:
-            await app.state.gateway.apply()  # e.g. after the hub's own update
-    except Exception:  # noqa: BLE001 - the hub still works without it, just can't connect apps
+            await app.state.gateway.apply()
+    except Exception:  # noqa: BLE001
         logging.getLogger(__name__).exception("Couldn't join the suite network")
 
 
@@ -130,7 +129,7 @@ async def _back_up_daily(app: FastAPI) -> None:
             backups = app.state.backups
             if backups.due() and not (backups.running and not backups.running.done()):
                 backups.start()
-        except Exception:  # noqa: BLE001 - a failed check must never stop the loop
+        except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("Backup check failed")
         await asyncio.sleep(300)
 
@@ -140,11 +139,11 @@ async def _check_updates_regularly(app: FastAPI) -> None:
     await asyncio.sleep(20)
     while True:
         try:
-            await app.state.apps.prune_images()  # images left by updates, including older hubs'
+            await app.state.apps.prune_images()
             await app.state.apps.check_updates(app.state.http)
-            await app.state.apps.connect_apps()  # in case the AI Platform lost track of them
-            await app.state.service_accounts.sync_all()  # and apps of their service accounts
-        except Exception:  # noqa: BLE001 - a failed check must never stop the loop
+            await app.state.apps.connect_apps()
+            await app.state.service_accounts.sync_all()
+        except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("Update check failed")
         await asyncio.sleep(app.state.settings.update_check_hours * 3600)
 
@@ -155,7 +154,7 @@ async def _watch_apps(app: FastAPI) -> None:
     while True:
         try:
             await app.state.apps.watch()
-        except Exception:  # noqa: BLE001 - keep watching
+        except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("App watchdog failed")
         await asyncio.sleep(60)
 

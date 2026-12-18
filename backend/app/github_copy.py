@@ -24,7 +24,7 @@ from app.store import InstalledApp, Store
 
 API = "https://api.github.com"
 REPO = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
-MAX_FILE = 50 << 20  # GitHub refuses files over 100 MB and warns over 50 MB
+MAX_FILE = 50 << 20
 SKIP_FOLDERS = ("database/",)
 TIMEOUT = httpx.Timeout(60, read=1800)
 
@@ -51,7 +51,7 @@ class GitHubCopy:
     def __init__(self, store: Store, http: httpx.AsyncClient, export_app):
         self.store = store
         self.http = http
-        self.export_app = export_app  # async (InstalledApp) -> bytes (the app's export zip)
+        self.export_app = export_app
 
     def config(self) -> dict:
         c = dict((self.store.settings().get("backups") or {}).get("github") or {})
@@ -112,7 +112,7 @@ class GitHubCopy:
         for app in apps:
             try:
                 raw = await self.export_app(app)
-            except Exception as exc:  # noqa: BLE001 - reported per app
+            except Exception as exc:  # noqa: BLE001
                 report[app.id] = str(exc)
                 continue
             skipped = 0
@@ -160,7 +160,7 @@ class GitHubCopy:
                       message: str) -> dict:  # fmt: skip
         base = f"/repos/{repo}"
         ref = await self._gh("GET", f"{base}/git/ref/heads/{branch}", token)
-        if ref.status_code in (404, 409):  # an empty repo: the Git Data API needs a first commit
+        if ref.status_code in (404, 409):
             init = {"message": "Start the copy", "branch": branch,
                     "content": base64.b64encode(files["README.md"]).decode()}  # fmt: skip
             self._check(await self._gh("PUT", f"{base}/contents/README.md", token, json=init),

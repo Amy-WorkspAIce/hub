@@ -57,9 +57,6 @@ def _fail(exc: ServiceAccountError) -> HTTPException:
     return HTTPException(exc.status, str(exc))
 
 
-# ------------------------------------------------------------------ admin
-
-
 @admin.get("/service-accounts")
 async def list_accounts(request: Request) -> dict:
     return _sa(request).list()
@@ -134,9 +131,6 @@ async def deny_request(
         return _sa(request).deny(request_id, user.username)
     except ServiceAccountError as exc:
         raise _fail(exc) from None
-
-
-# ------------------------------------------------------------------ bots
 
 
 @bots.post("/service-account-requests", status_code=202)

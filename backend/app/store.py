@@ -25,8 +25,6 @@ class InstalledApp(BaseModel):
     https_host_port: int | None = None
     env: dict[str, str] = {}
     gpu: bool = False
-    # Hoster customization (AMY-87): parts turned on or off (feature id -> on), and whether the
-    # app serves its frontend from a folder the admin fills (see AppManager.frontend_location).
     features: dict[str, bool] = {}
     own_frontend: bool = False
     installed_at: float = 0
@@ -37,8 +35,6 @@ class Store:
     def __init__(self, data_dir: Path):
         self.dir = data_dir / "secrets"
         self._lock = threading.Lock()
-
-    # ------------------------------------------------------------- files
 
     def _read(self, name: str) -> dict[str, Any]:
         path = self.dir / name
@@ -58,8 +54,6 @@ class Store:
             json.dump(data, f, indent=2)
         os.replace(tmp, path)
 
-    # ------------------------------------------------------------- generic files
-
     def read(self, name: str) -> dict[str, Any]:
         return self._read(name)
 
@@ -70,8 +64,6 @@ class Store:
             change(data)
             self._write(name, data)
             return data
-
-    # ------------------------------------------------------------- settings
 
     def settings(self) -> dict[str, Any]:
         return self._read("settings.json")
@@ -86,8 +78,6 @@ class Store:
                     data[k] = v
             self._write("settings.json", data)
             return data
-
-    # ------------------------------------------------------------- apps
 
     def apps(self) -> dict[str, InstalledApp]:
         raw = self._read("apps.json")

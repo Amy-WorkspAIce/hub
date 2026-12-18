@@ -43,10 +43,7 @@ def stop_reason(state: dict) -> str:
     return f"Exited with code {code}"
 
 
-# The suite icon, from the public brand repo (app repos may be private, so their raw files
-# aren't reachable without a token).
 DEFAULT_ICON = "https://raw.githubusercontent.com/Amy-WorkspAIce/brand/main/logos/amy-workspaice-app-icon-512.png"
-# Where an app with its own frontend (AMY-87) finds it; the hub sets AMY_STATIC_DIR to it.
 FRONTEND_DIR = "/app/custom"
 LABEL = "amy.hub.app"
 
@@ -83,12 +80,10 @@ class Job:
 class ServiceEndpoint:
     url: str
     key: str
-    source: str  # app id, or "external"
+    source: str
 
 
 class AppManager:
-    # Registering an app with the AI Platform right after a start: tries, and the wait between
-    # them (the AI Platform may still be starting up).
     CONNECT_TRIES = 8
     CONNECT_WAIT = 15.0
 
@@ -103,22 +98,15 @@ class AppManager:
         self.docker = docker
         self.store = store
         self.http = http
-        # Called (as background tasks) with each app after it's installed, started or updated.
         self.started_hooks: list = []
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task] = set()
-        # app id -> {"available": bool | None, "checked_at": float, "error": str | None}
         self.updates: dict[str, dict] = {}
-        # Watchdog: restart attempts per app, and when the next one may happen.
         self.revivals: dict[str, tuple[int, float]] = {}
         self.updates_checked_at: float = 0
-        # Watchdog: the state each app was last seen in, to note when it changes.
         self.seen: dict[str, str] = {}
-        self.removing: set[str] = set()  # being uninstalled: not missing, leave alone
-        # The hub's own container name on the suite network (the HTTPS gateway proxies to it).
+        self.removing: set[str] = set()
         self.hub_name: str | None = None
-
-    # ------------------------------------------------------------- history
 
     HISTORY_KEEP = 300
 
@@ -144,8 +132,6 @@ class AppManager:
     def container(self, app_id: str) -> str:
         return f"{self.settings.container_prefix}{app_id}"
 
-    # ------------------------------------------------------------- services
-
     def service(
         self, name: str, apps: dict[str, InstalledApp] | None = None
     ) -> ServiceEndpoint | None:
@@ -163,8 +149,6 @@ class AppManager:
         if external and external.get("url") and external.get("key"):
             return ServiceEndpoint(url=external["url"], key=external["key"], source="external")
         return None
-
-    # ------------------------------------------------------------- connectors
 
     async def join_suite_network(self) -> bool:
         """Put the hub's own container on the suite network, so it can reach apps by name
@@ -260,8 +244,6 @@ class AppManager:
         except httpx.HTTPError as exc:
             log.info("Couldn't remove %s from the AI Platform: %s", app.id, exc)
 
-    # ------------------------------------------------------------- ports, gpu
-
     async def used_ports(self) -> set[int]:
         ports = set()
         for c in await self.docker.containers():
@@ -284,8 +266,6 @@ class AppManager:
         if "nvidia" in (info.get("Runtimes") or {}):
             return "runtime"
         return "device-request"
-
-    # ------------------------------------------------------------- install
 
     async def install(
         self,
@@ -389,7 +369,7 @@ class AppManager:
 
     async def _create(self, app: InstalledApp, job: Job) -> None:
         name = self.container(app.id)
-        await self.docker.remove(name)  # leftovers from a failed attempt
+        await self.docker.remove(name)
         mode = await self.gpu_mode() if app.gpu else None
         try:
             await self.docker.create(name, self.container_config(app, mode))
@@ -400,7 +380,6 @@ class AppManager:
                 and "runtime" not in str(exc).lower()
             ):
                 raise
-            # The host has no usable NVIDIA setup: run without the GPU rather than fail.
             await self.docker.create(name, self.container_config(app, None))
             job.warning = f"No usable GPU found ({exc}); installed without GPU access."
 
@@ -409,7 +388,7 @@ class AppManager:
         env = app.env
         if app.own_frontend:
             env = {**env, "AMY_STATIC_DIR": FRONTEND_DIR}
-        if app.manifest.home:  # Home calls the hub over the suite network
+        if app.manifest.home:
             env = {**env, app.manifest.home.url_env: f"http://{self.hub_name or 'amy-hub'}:8480"}
         if self.settings.tz and "TZ" not in env:
             return {"TZ": self.settings.tz, **env}
@@ -453,7 +432,6 @@ class AppManager:
             "Labels": {
                 LABEL: app.id,
                 "amy.hub.variant": variant.id,
-                # Unraid's Docker page shows these for containers it didn't create itself.
                 "net.unraid.docker.icon": m.icon or DEFAULT_ICON,
                 "net.unraid.docker.webui": f"http://[IP]:[PORT:{app.host_port}]/",
             },
@@ -463,8 +441,6 @@ class AppManager:
 
     def volume(self, app_id: str) -> str:
         return f"{self.settings.container_prefix}{app_id}-data"
-
-    # ------------------------------------------------------------- customization (AMY-87)
 
     def frontend_location(self, app_id: str) -> str:
         """Where an app's own frontend lives: a folder under the apps folder, or a volume."""
@@ -512,8 +488,6 @@ class AppManager:
             await self.recreate(app, "Own frontend " + ("on" if own_frontend else "off"))
         return self.customization(app_id)
 
-    # ------------------------------------------------------------- lifecycle
-
     def _get(self, app_id: str) -> InstalledApp:
         app = self.store.get_app(app_id)
         if app is None:
@@ -538,7 +512,7 @@ class AppManager:
             try:
                 await self._create(app, job)
             except DockerError as exc:
-                if exc.status != 404:  # 404: the image isn't on this machine any more
+                if exc.status != 404:
                     raise
                 await self._pull(app, job)
                 await self._create(app, job)
@@ -564,19 +538,16 @@ class AppManager:
         app = self._get(app_id)
         if manifest is not None:
             if app.variant not in {v.id for v in manifest.variants}:
-                manifest = None  # the variant was dropped; keep running what we have
+                manifest = None
             else:
                 app.manifest = manifest
-        # Apps that started serving HTTPS since they were installed get a host port for it.
         if app.manifest.https_port and not app.https_host_port:
             used = await self.used_ports()
             app.https_host_port = free_from(app.manifest.https_port, used | {app.host_port})
         elif not app.manifest.https_port:
             app.https_host_port = None
-        # Apps installed before they declared a key get one now.
         for name in app.manifest.generated_keys():
             app.env.setdefault(name, new_key())
-        # Reconnect required services, in case the provider was installed or replaced since.
         others = {k: v for k, v in self.store.apps().items() if k != app_id}
         for name, req in app.manifest.requires.items():
             endpoint = self.service(name, others)
@@ -605,7 +576,6 @@ class AppManager:
             except (DockerError, AppError) as exc:
                 job.error = str(exc)
                 self.record(app_id, "update failed", str(exc))
-                # The old container may be gone already: don't leave the app missing.
                 if await self._missing(app_id):
                     try:
                         await self.recreate(app, "Its update failed part-way")
@@ -765,7 +735,7 @@ class AppManager:
         for app_id in self.store.apps():
             job = self.jobs.get(app_id)
             if (job and not job.done) or app_id in self.removing:
-                continue  # installing, updating or uninstalling
+                continue
             info = await self.docker.inspect(self.container(app_id))
             state = (info or {}).get("State") or {}
             running = bool(state.get("Running") or state.get("Status") == "running")
@@ -792,11 +762,10 @@ class AppManager:
                     )
             needs_start = bool(state.get("Error") or state.get("Status") == "created")
             if info and not needs_start:
-                continue  # stopped on purpose (or by Docker after a crash: its policy restarts it)
+                continue
             attempts, next_at = self.revivals.get(app_id, (0, 0.0))
             if now < next_at:
                 continue
-            # Back off: 1, 2, 4 ... minutes, at most 30.
             self.revivals[app_id] = (attempts + 1, now + min(60 * 2**attempts, 1800))
             try:
                 if not info:
@@ -820,7 +789,6 @@ class AppManager:
         """The app's own API key, for signing in to its web UI (the hub's Open button)."""
         app = self._get(app_id)
         if app.manifest.home:
-            # Home's key can ask for anyone's tokens (ADR-0017): it never leaves the server.
             raise AppError("Home's key stays in its container. Open Home and sign in there.")
         name = app.manifest.own_key_env()
         key = app.env.get(name) if name else None
@@ -839,7 +807,7 @@ class AppManager:
         """What Open passes to the app: a sign-in token for apps that take hub accounts,
         else the app's key (older apps)."""
         app = self._get(app_id)
-        if app.manifest.home:  # people sign in to Home with their password
+        if app.manifest.home:
             return {"port": app.host_port}
         name = app.manifest.identity_env
         secret = app.env.get(name) if name else None

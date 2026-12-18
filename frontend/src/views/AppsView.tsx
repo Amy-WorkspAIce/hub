@@ -72,13 +72,11 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
     if (admin) void loadCatalog();
   }, [loadApps, loadCatalog, admin]);
 
-  // Poll quickly while something is installing or updating.
   const busy = !!apps && [...apps.apps.map((a) => a.job), ...apps.pending.map((p) => p.job)].some((j) => j && !j.done);
   useEffect(() => {
     const t = setInterval(() => void loadApps(), busy ? 1000 : 10000);
     return () => clearInterval(t);
   }, [busy, loadApps]);
-  // When a job finishes, the catalog's "installed" flags change.
   const [wasBusy, setWasBusy] = useState(false);
   useEffect(() => {
     if (wasBusy && !busy && admin) void loadCatalog();
@@ -109,7 +107,6 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
   if (!apps || (admin && !catalog)) return <div className="page"><p className="muted">Loading…</p></div>;
 
   const pending = apps.pending.filter((p) => !p.job.done || p.job.error);
-  // Filter on the live list too: the catalog's "installed" flags lag until it reloads.
   const taken = new Set([...apps.apps.map((a) => a.id), ...pending.filter((p) => !p.job.error).map((p) => p.id)]);
   const available = catalog ? catalog.apps.filter((a) => !a.installed && !taken.has(a.manifest.id)) : [];
   const names = Object.fromEntries([
@@ -314,22 +311,17 @@ function InstalledCard({
   const busy = !!app.job && !app.job.done;
   const variant = app.variants.find((v) => v.id === app.variant);
   const host = window.location.hostname;
-  // The HTTPS gateway, when it's on and has a certificate for the address this page is on.
   const gatewayUrl =
     gateway && app.gateway_port && gateway.names.includes(host.toLowerCase()) ? `https://${host}:${app.gateway_port}` : null;
-  // Else open over HTTPS when the hub page itself is, and the app serves it too.
   const secure = window.location.protocol === "https:" && app.https_host_port;
   const url = gatewayUrl ?? (secure ? `https://${host}:${app.https_host_port}` : `http://${host}:${app.host_port}`);
   const httpsUrl = !gatewayUrl && app.https_host_port ? `https://${host}:${app.https_host_port}` : null;
 
   async function openSignedIn(base: string) {
-    // Open the tab now (a popup opened after an await gets blocked), then sign in.
     const tab = window.open("about:blank", "_blank");
     try {
       const { identity, key } = await api.signIn(app.id);
       const signIn = identity ? `amy-id=${encodeURIComponent(identity)}` : key ? `amy-key=${encodeURIComponent(key)}` : "";
-      // The hub's address too, so the app can follow your theme from here.
-      // An HTTPS app can't fetch from a plain-HTTP hub, so give it the hub's HTTPS address then.
       const hub = base.startsWith("https:") && gateway?.hub_port ? `https://${host}:${gateway.hub_port}` : window.location.origin;
       const target = signIn ? `${base}/#${signIn}&amy-hub=${encodeURIComponent(hub)}` : `${base}/`;
       if (tab) tab.location.href = target;
@@ -431,7 +423,6 @@ function InstalledCard({
                   setCopied(true);
                   setTimeout(() => setCopied(false), 2000);
                 } else {
-                  // Plain http on the LAN: browsers don't allow clipboard access, so show it to copy.
                   window.prompt(`${app.name} API key (select and copy):`, key);
                 }
               } catch (e) {

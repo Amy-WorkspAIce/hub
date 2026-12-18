@@ -40,7 +40,6 @@ def test_home_api(client, docker, github):
     env = install_home(client, docker, github)
     assert env["AMY_HUB_URL"] == "http://amy-hub:8480"
     home = {"Authorization": f"Bearer {env['AMY_API_KEY']}"}
-    # Only Home's key: not the hub's, not nobody.
     assert (
         client.post(
             "/api/home/login", headers=AUTH, json={"username": "a", "password": "b"}
@@ -57,7 +56,6 @@ def test_home_api(client, docker, github):
     assert client.post("/api/home/login", headers=home,
                        json={"username": "alex", "password": "nope", "client": "1.2.3.4"}).status_code == 401  # fmt: skip
 
-    # Signup: invite links by default.
     assert client.get("/api/home/signup", headers=home).json()["mode"] == "invite"
     new = {"username": "sam", "password": "member pass"}
     assert client.post("/api/home/signup", headers=home, json=new).status_code == 403
@@ -75,10 +73,9 @@ def test_home_api(client, docker, github):
         headers=home,
         json={"username": "kim", "password": "member pass", "invite": code},
     )
-    assert again.status_code == 400  # used
+    assert again.status_code == 400
     assert client.get("/api/signup", headers=H).json()["invites"][0]["status"] == "used"
 
-    # Open signup, then off.
     assert client.put("/api/signup", headers=H, json={"mode": "open"}).status_code == 200
     r = client.post(
         "/api/home/signup", headers=home, json={"username": "kim", "password": "member pass"}
@@ -93,13 +90,12 @@ def test_home_api(client, docker, github):
     )
     assert client.put("/api/signup", headers=H, json={"mode": "maybe"}).status_code == 400
 
-    # Apps and tokens.
     sam = client.post("/api/home/login", headers=home, json=new).json()["user"]
     apps = {
         a["id"]: a
         for a in client.get(f"/api/home/apps?user_id={sam['id']}", headers=home).json()["apps"]
     }
-    assert set(apps) == {"ai-platform", "tavern"}  # not Home itself
+    assert set(apps) == {"ai-platform", "tavern"}
     assert apps["tavern"]["files"] == "/api/files" and apps["tavern"]["accounts"] is True
     assert apps["tavern"]["internal_url"] == "http://tavern:8490"
     access = client.post("/api/home/tokens", headers=home,
@@ -114,18 +110,15 @@ def test_home_api(client, docker, github):
     opened = client.post("/api/home/tokens", headers=home,
                          json={"user_id": sam["id"], "app_id": "tavern", "kind": "open"}).json()  # fmt: skip
     assert "kind" not in claims(opened["identity"])
-    # Older apps have no access tokens.
     assert client.post("/api/home/tokens", headers=home,
                        json={"user_id": sam["id"], "app_id": "ai-platform", "kind": "access"}).status_code == 400  # fmt: skip
 
-    # Password change and a removed account.
     assert client.put(f"/api/home/users/{sam['id']}/password", headers=home,
                       json={"current": "wrong", "new": "new password"}).status_code == 400  # fmt: skip
     assert client.put(f"/api/home/users/{sam['id']}/password", headers=home,
                       json={"current": "member pass", "new": "new password"}).status_code == 200  # fmt: skip
     client.delete(f"/api/users/{sam['id']}", headers=H)
     assert client.get(f"/api/home/users/{sam['id']}", headers=home).status_code == 404
-    # The hub's sign-in page points members to Home.
     assert client.get("/api/auth/status").json()["home"]["port"]
 
 

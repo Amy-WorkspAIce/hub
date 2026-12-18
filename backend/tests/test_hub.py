@@ -30,7 +30,7 @@ def test_manifest_validation():
 
 def test_discovery_public_then_private_with_token(client, github):
     cat = client.get("/api/catalog", headers=AUTH).json()
-    assert [a["manifest"]["id"] for a in cat["apps"]] == ["ai-platform"]  # tavern is private
+    assert [a["manifest"]["id"] for a in cat["apps"]] == ["ai-platform"]
     assert not cat["token_set"]
 
     bad = client.put("/api/settings/github", headers=AUTH, json={"token": "ghp_wrong_token_1"})
@@ -68,7 +68,6 @@ def test_local_manifests(tmp_path, make_client):
 def test_install_ai_platform_then_tavern_is_wired(client, docker, github):
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
 
-    # Tavern needs the AI service first.
     r = client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
     assert r.status_code == 400 and "AI service" in r.json()["detail"]
 
@@ -91,9 +90,8 @@ def test_install_ai_platform_then_tavern_is_wired(client, docker, github):
     }
     assert cfg["NetworkingConfig"]["EndpointsConfig"]["amy-suite"]["Aliases"] == ["ai-platform"]
     labels = cfg["Labels"]
-    assert labels["net.unraid.docker.icon"].endswith(".png")  # Unraid shows the suite icon
+    assert labels["net.unraid.docker.icon"].endswith(".png")
     assert labels["net.unraid.docker.webui"].startswith("http://[IP]:[PORT:")
-    # Private GHCR images are pulled with the GitHub token.
     assert docker.pulls[0][2] == {
         "username": "alex",
         "password": FakeGitHub.TOKEN,
@@ -206,7 +204,6 @@ def test_lifecycle_update_logs_uninstall(client, docker):
     assert docker.containers["amy-ai-platform"]["state"] == "running"
     assert client.get("/api/apps/ai-platform/logs", headers=AUTH).json()["logs"] == "hello"
 
-    # Untagged images: the one the update replaces, one a container still runs, someone else's.
     repo = "ghcr.io/amy-workspaice/ai-platform"
     docker.dangling = [
         {"Id": "sha256:previous", "RepoDigests": [f"{repo}@sha256:aaa"]},
@@ -217,8 +214,8 @@ def test_lifecycle_update_logs_uninstall(client, docker):
     job = wait_job(client, "ai-platform")
     assert job["action"] == "update" and job["error"] is None and len(docker.pulls) == 2
     env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
-    assert env["AMY_API_KEY"] == key  # keys survive updates
-    assert docker.images_removed == ["sha256:previous"]  # no orphans left behind
+    assert env["AMY_API_KEY"] == key
+    assert docker.images_removed == ["sha256:previous"]
 
     assert client.post("/api/apps/ai-platform/explode", headers=AUTH).status_code == 404
     client.delete("/api/apps/ai-platform?delete_data=true", headers=AUTH)
@@ -241,14 +238,13 @@ def test_external_ai_platform_and_rewire_on_update(client, docker, github):
         json={"url": "http://192.168.1.10:8484/", "key": "amy-existing"},
     )
     assert ok.json()["external_ai"] == {"url": "http://192.168.1.10:8484"}
-    assert "amy-existing" not in ok.text  # keys are never returned
+    assert "amy-existing" not in ok.text
 
     client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
     wait_job(client, "tavern")
     env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
     assert env["AMY_AI_URL"] == "http://192.168.1.10:8484" and env["AMY_AI_KEY"] == "amy-existing"
 
-    # Installing the AI Platform through the hub, then updating Tavern, rewires it.
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
     client.post("/api/apps/tavern/update", headers=AUTH)
@@ -299,9 +295,8 @@ def test_hub_managed_keys_and_credentials(client, docker, github):
     ai_env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
     creds = client.get("/api/apps/ai-platform/credentials", headers=AUTH).json()
     assert creds == {"key": ai_env["AMY_API_KEY"], "port": 8484}
-    assert client.get("/api/apps/ai-platform/credentials").status_code == 401  # needs the hub key
+    assert client.get("/api/apps/ai-platform/credentials").status_code == 401
 
-    # Tavern declares its own key: the hub generates it too (separate from the AI key it's handed).
     github.manifests["Amy-WorkspAIce/tavern"] = {**TAVERN_MANIFEST, "key_env": "AMY_API_KEY"}
     client.get("/api/catalog?refresh=true", headers=AUTH)
     client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
@@ -316,7 +311,7 @@ def test_update_adds_a_key_to_older_installs(client, docker, github):
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})  # manifest without key_env
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
     wait_job(client, "tavern")
     assert client.get("/api/apps/tavern/credentials", headers=AUTH).status_code == 400
     github.manifests["Amy-WorkspAIce/tavern"] = {**TAVERN_MANIFEST, "key_env": "AMY_API_KEY"}
@@ -332,14 +327,12 @@ def test_update_available_badge(client, docker, github):
     apps = client.get("/api/apps", headers=AUTH).json()
     assert apps["apps"][0]["update_available"] is False and apps["updates_checked_at"] is None
 
-    # A newer image was published for the tag the app runs.
     github.registry["amy-workspaice/ai-platform:slim"] = "sha256:new"
     r = client.post("/api/apps/check-updates", headers=AUTH).json()
     assert r["updates"]["ai-platform"]["available"] is True
     apps = client.get("/api/apps", headers=AUTH).json()
     assert apps["apps"][0]["update_available"] is True and apps["updates_checked_at"]
 
-    # Updating clears it; a fresh check against the new local digest agrees.
     client.post("/api/apps/ai-platform/update", headers=AUTH)
     wait_job(client, "ai-platform")
     assert client.get("/api/apps", headers=AUTH).json()["apps"][0]["update_available"] is False
@@ -353,7 +346,6 @@ def test_update_available_badge(client, docker, github):
         is False
     )
 
-    # Registry trouble is reported per app, not as a failure.
     github.registry.clear()
     r = client.post("/api/apps/check-updates", headers=AUTH).json()["updates"]["ai-platform"]
     assert r["available"] is None and "404" in r["error"]
@@ -366,18 +358,17 @@ def test_watchdog_starts_apps_that_failed_to_start(client, docker):
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
     client.post("/api/apps/ai-platform/stop", headers=AUTH)
-    assert asyncio.run(apps.watch()) == []  # stopped on purpose: stays stopped
-    assert client.get("/api/apps", headers=AUTH).json()  # still listed
+    assert asyncio.run(apps.watch()) == []
+    assert client.get("/api/apps", headers=AUTH).json()
 
-    # The server rebooted before the GPU driver was ready: the start failed.
     docker.start_error = 'could not select device driver "nvidia" with capabilities: [[gpu]]'
     assert client.post("/api/apps/ai-platform/start", headers=AUTH).status_code >= 400
     status = asyncio.run(apps.status())["ai-platform"]
     assert status["reason"].startswith("Couldn't start: could not select device driver")
 
-    assert asyncio.run(apps.watch()) == []  # tried, still failing; backs off
+    assert asyncio.run(apps.watch()) == []
     docker.start_error = None
-    assert asyncio.run(apps.watch()) == []  # not yet: waiting out the back-off
+    assert asyncio.run(apps.watch()) == []
     apps.revivals["ai-platform"] = (1, 0.0)
     assert asyncio.run(apps.watch()) == ["ai-platform"]
     assert docker.containers["amy-ai-platform"]["state"] == "running"
@@ -396,7 +387,7 @@ def test_apps_that_serve_mcp_are_connected_to_the_ai_platform(tmp_path, client, 
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    assert github.connector_calls == []  # nothing to connect yet
+    assert github.connector_calls == []
 
     client.post("/api/apps", headers=AUTH, json={"id": "docs"})
     assert wait_job(client, "docs")["error"] is None
@@ -410,7 +401,6 @@ def test_apps_that_serve_mcp_are_connected_to_the_ai_platform(tmp_path, client, 
     assert body == {"name": "Docs", "url": "http://docs:8500/mcp",
                     "api_key": docs_env["AMY_API_KEY"], "source": "hub"}  # fmt: skip
 
-    # The AI Platform doesn't answer: connecting reports it, so the hub tries again later.
     apps = client.app.state.apps
     github.ai_down = True
     assert asyncio.run(apps.connect_apps()) is False
@@ -429,7 +419,6 @@ def test_missing_containers_are_recreated_and_recorded(client, docker):
     wait_job(client, "ai-platform")
     assert asyncio.run(apps.watch()) == []
 
-    # Something removed the container (a cut-short update, a hub restart mid-update...).
     del docker.containers["amy-ai-platform"]
     assert client.get("/api/apps", headers=AUTH).json()["apps"][0]["state"] == "missing"
     assert asyncio.run(apps.watch()) == ["ai-platform"]
@@ -440,12 +429,10 @@ def test_missing_containers_are_recreated_and_recorded(client, docker):
     ]
     assert kinds[:2] == ["repaired", "missing"]
 
-    # Start on a missing app recreates it too.
     del docker.containers["amy-ai-platform"]
     assert client.post("/api/apps/ai-platform/start", headers=AUTH).status_code == 200
     assert docker.containers["amy-ai-platform"]["state"] == "running"
 
-    # Stopping on purpose is recorded but left alone.
     client.post("/api/apps/ai-platform/stop", headers=AUTH)
     asyncio.run(apps.watch())
     assert docker.containers["amy-ai-platform"]["state"] == "exited"
@@ -455,7 +442,7 @@ def test_missing_containers_are_recreated_and_recorded(client, docker):
 def test_failed_update_restores_the_app(client, docker):
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    docker.create_failures = 1  # the update's create fails after the old container is removed
+    docker.create_failures = 1
     client.post("/api/apps/ai-platform/update", headers=AUTH)
     job = wait_job(client, "ai-platform")
     assert job["error"] and "restored" in job["warning"]
@@ -503,7 +490,7 @@ def test_hub_joins_the_suite_network_once(make_client, docker):
     assert asyncio.run(apps.join_suite_network()) is True
     assert "amy-suite" in docker.containers["amy-hub"]["networks"]
     assert "amy-suite" in docker.networks
-    assert asyncio.run(apps.join_suite_network()) is False  # already on it
+    assert asyncio.run(apps.join_suite_network()) is False
 
 
 def test_uninstall_notes_tell_required_from_optional_uses(client, docker, github):
@@ -551,7 +538,6 @@ def test_hoster_customization(make_client, docker):
         bad = client.put("/api/apps/ai-platform/customize", headers=AUTH,
                          json={"features": {"nonsense": False}})  # fmt: skip
         assert bad.status_code == 400 and "no part called nonsense" in bad.json()["detail"]
-        # Own frontend: the folder is mounted read-only and AMY_STATIC_DIR points at it.
         r = client.put("/api/apps/ai-platform/customize", headers=AUTH, json={"own_frontend": True})
         assert r.status_code == 200 and r.json()["own_frontend"]
         cfg = docker.containers["amy-ai-platform"]["config"]

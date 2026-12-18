@@ -50,15 +50,11 @@ class Docker:
             raise DockerError(message, resp.status_code)
         return resp
 
-    # ------------------------------------------------------------- daemon
-
     async def info(self) -> dict:
         return (await self._request("GET", "/info")).json()
 
     async def version(self) -> dict:
         return (await self._request("GET", "/version")).json()
-
-    # ------------------------------------------------------------- images
 
     async def pull(
         self,
@@ -110,8 +106,6 @@ class Docker:
         except httpx.HTTPError as exc:
             raise DockerError(f"Can't reach Docker: {exc}") from exc
 
-    # ------------------------------------------------------------- containers
-
     async def containers(self, label: str | None = None, all: bool = True) -> list[dict]:
         params: dict[str, str] = {"all": "1" if all else "0"}
         if label:
@@ -161,7 +155,7 @@ class Docker:
                 "POST", f"/containers/{name}/stop", params={"t": timeout}, timeout=timeout + 30
             )
         except DockerError as exc:
-            if exc.status != 304:  # already stopped
+            if exc.status != 304:
                 raise
 
     async def restart(self, name: str) -> None:
@@ -199,8 +193,6 @@ class Docker:
                 return None
             f = tar.extractfile(member)
             return f.read().decode("utf-8", "replace") if f else None
-
-    # ------------------------------------------------------------- networks, volumes
 
     async def ensure_network(self, name: str) -> None:
         nets = (

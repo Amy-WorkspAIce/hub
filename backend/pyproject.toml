@@ -23,7 +23,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.metadata]
-allow-direct-references = true  # amy-common is pinned to a GitHub release
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]

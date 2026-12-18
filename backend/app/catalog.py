@@ -27,7 +27,7 @@ MANIFEST = "amy-app.json"
 
 
 class Source(BaseModel):
-    kind: str  # "github" | "local"
+    kind: str
     repo: str | None = None
     url: str | None = None
     private: bool = False
@@ -42,7 +42,7 @@ class Catalog(BaseModel):
     apps: list[CatalogApp] = []
     problems: list[str] = []
     fetched_at: float = 0
-    token_user: str | None = None  # whose access the list reflects
+    token_user: str | None = None
     stale: bool = False
 
 
@@ -71,7 +71,6 @@ async def token_info(client: httpx.AsyncClient, token: str) -> dict:
     return {
         "username": resp.json().get("login"),
         "scopes": scopes,
-        # Fine-grained tokens report no scopes header; they can't pull from GHCR.
         "kind": "classic" if "x-oauth-scopes" in resp.headers else "fine-grained",
     }
 

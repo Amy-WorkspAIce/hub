@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 SET_ID = re.compile(r"^\d{8}-\d{6}$")
 FILE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}\.tar\.gz$")
 HUB = "hub"
-TIMEOUT = httpx.Timeout(30, read=1800)  # big data dirs take a while to pack
+TIMEOUT = httpx.Timeout(30, read=1800)
 
 
 class BackupError(Exception):
@@ -57,8 +57,6 @@ class Backups:
         self.running: asyncio.Task | None = None
         self.progress: dict | None = None
         self.github = GitHubCopy(store, apps.http, self.export_app)
-
-    # ---- settings ----
 
     @property
     def root(self) -> Path:
@@ -79,8 +77,6 @@ class Backups:
         c = self.config() | {"enabled": enabled, "hour": hour, "keep": keep}
         self.store.update_settings(backups=c)
         return self.status()
-
-    # ---- listing ----
 
     def sets(self) -> list[dict]:
         out = []
@@ -126,8 +122,6 @@ class Backups:
         if not SET_ID.match(set_id) or not (self.root / set_id).is_dir():
             raise BackupError("No such backup.", 404)
         shutil.rmtree(self.root / set_id)
-
-    # ---- making one ----
 
     def _target(self, app: InstalledApp) -> tuple[str, str] | None:
         key_env = app.manifest.own_key_env()
@@ -202,7 +196,7 @@ class Backups:
             shutil.move(tmp, folder / "hub.tar.gz")
             size = (folder / "hub.tar.gz").stat().st_size
             return {"ok": True, "version": _hub_version(), "size": size}
-        except Exception as exc:  # noqa: BLE001 - recorded in the backup's report
+        except Exception as exc:  # noqa: BLE001
             log.exception("Hub backup failed")
             return {"ok": False, "error": str(exc)}
 
@@ -245,8 +239,6 @@ class Backups:
         today_at = now.replace(hour=c["hour"], minute=0, second=0, microsecond=0)
         return now >= today_at and last < today_at.timestamp()
 
-    # ---- restoring ----
-
     async def restore(self, set_id: str, app_id: str) -> dict:
         """Restore one app (or the hub) from a backup."""
         path = self.file(set_id, f"{app_id}.tar.gz")
@@ -287,8 +279,6 @@ class Backups:
         await self.apps.restart(app_id)
         self.apps.record(app_id, "restored", f"restored from the backup of {set_id}")
         return {"ok": True, "backup": resp.json().get("backup")}
-
-    # ---- export ----
 
     async def export_app(self, app: InstalledApp) -> bytes:
         """One app's export zip (raises CopyError with a readable reason)."""

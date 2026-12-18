@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 
 IMAGE, TAG = "caddy", "2"
 CA_PATH = "/data/caddy/pki/authorities/local/root.crt"
-OFFSET = 1000  # HTTPS port = the app's port + 1000, if free
+OFFSET = 1000
 LABEL_RE = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 HOSTNAME = re.compile(rf"^(?=.{{1,253}}$){LABEL_RE}(\.{LABEL_RE})*$")
 LABEL = "amy.hub.gateway"
@@ -71,7 +71,7 @@ def is_ip(name: str) -> bool:
 
 
 def site_name(name: str) -> str:
-    return f"[{name}]" if ":" in name else name  # IPv6 in brackets
+    return f"[{name}]" if ":" in name else name
 
 
 class Gateway:
@@ -87,8 +87,6 @@ class Gateway:
         self.warning: str | None = None
         self.applied_at: float = 0
         apps.started_hooks.append(self._app_started)
-
-    # ------------------------------------------------------------- settings
 
     def config(self) -> dict:
         c = dict(self.store.settings().get("gateway") or {})
@@ -154,8 +152,6 @@ class Gateway:
         await self.apply()
         return await self.status()
 
-    # ------------------------------------------------------------- ports
-
     async def _assign_ports(self, c: dict) -> dict[str, int]:
         """Keep each target's port; give new ones the app's port + 1000 (or the next free)."""
         targets = {"hub": 8480} | {a.id: a.manifest.port for a in self.store.apps().values()}
@@ -173,8 +169,6 @@ class Gateway:
                 ports[target] = port
                 taken.add(port)
         return ports
-
-    # ------------------------------------------------------------- Caddy
 
     def caddyfile(self, ports: dict[str, int], lan: list[str], ts: str) -> str:
         default = lan[0] if lan else ts
@@ -274,7 +268,6 @@ class Gateway:
             except DockerError as exc:
                 if not ts or "bind source path" not in str(exc).lower():
                     raise
-                # Tailscale isn't running on this server: serve the LAN names only.
                 self.warning = (
                     f"Tailscale isn't running on this server ({self.socket} not found), so "
                     f"{ts} has no certificate. Install Tailscale on the server (Unraid: the "

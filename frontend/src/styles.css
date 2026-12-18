@@ -1,5 +1,3 @@
-/* Hub styles over the brand tokens (src/brand/tokens.css, vendored from the brand repo).
-   Dark first; sharp corners; magenta for the one primary action; no gradients. */
 
 :root { font: var(--type-body); color: var(--ink); background: var(--night-000); }
 * { box-sizing: border-box; }
@@ -43,7 +41,6 @@ a.button {
 a.button.disabled { opacity: 0.45; pointer-events: none; }
 :focus-visible, input:focus, select:focus, textarea:focus { outline: none; box-shadow: var(--focus-ring); }
 
-/* ---- shell ---- */
 .shell { display: flex; height: 100%; }
 .sidebar {
   width: 240px; flex-shrink: 0; background: var(--night-100); border-right: 1px solid var(--line);
@@ -85,7 +82,6 @@ a.button.disabled { opacity: 0.45; pointer-events: none; }
   .page { padding-top: var(--space-2); }
 }
 
-/* ---- cards, apps ---- */
 .card { background: var(--night-100); border: 1px solid var(--line); padding: var(--space-4); }
 .notice-card { margin-bottom: var(--space-6); border-color: var(--warning); }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
@@ -105,7 +101,6 @@ a.button.disabled { opacity: 0.45; pointer-events: none; }
 .progress > div { height: 100%; background: var(--cyan); transition: width 0.4s ease; }
 .problems summary { cursor: pointer; }
 
-/* ---- dialogs ---- */
 .dialog-backdrop { position: fixed; inset: 0; z-index: 30; background: rgb(0 0 0 / 0.6); display: grid; place-items: center; padding: 16px; }
 .dialog {
   background: var(--night-100); border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop);
@@ -120,7 +115,6 @@ a.button.disabled { opacity: 0.45; pointer-events: none; }
 .field { display: flex; flex-direction: column; gap: var(--space-1); }
 .logs { background: var(--night-000); border: 1px solid var(--line); padding: var(--space-3); margin: 0; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 
-/* ---- settings ---- */
 .settings .setting { margin-bottom: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
 .setting h2 { margin: 0; }
 .setting-head { display: flex; align-items: center; gap: var(--space-2); }
@@ -134,12 +128,10 @@ a.button.disabled { opacity: 0.45; pointer-events: none; }
 .segmented button + button { border-left: 1px solid var(--line-strong); }
 .segmented button.active { background: var(--magenta-soft); color: var(--ink); }
 
-/* ---- updates ---- */
 .update-badge { display: inline-flex; align-items: center; gap: 4px; font: var(--type-readout); letter-spacing: var(--type-readout-tracking); text-transform: uppercase; padding: 1px var(--space-2); color: var(--on-solar); background: var(--solar); }
 button.update-ready { border-color: var(--solar); color: var(--solar); }
 .nav-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font: var(--type-readout); background: var(--solar); color: var(--on-solar); border-radius: 9px; }
 
-/* ---- accounts ---- */
 .sidebar-footer { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-1); border-top: 1px solid var(--line); padding-top: var(--space-2); }
 .account-link { background: none; border: none; justify-content: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); color: var(--ink-muted); }
 .account-link .readout { margin-left: auto; }
@@ -159,7 +151,6 @@ button.update-ready { border-color: var(--solar); color: var(--solar); }
 .history { list-style: none; margin: 0 0 var(--space-4); padding: 0; max-height: 220px; overflow: auto; font-size: 13px; }
 .history li { display: grid; grid-template-columns: 170px 110px 1fr; gap: var(--space-2); padding: 4px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,.08)); }
 
-/* Service accounts */
 .sa-list { padding: 0; }
 .sa-list > .muted { padding: var(--space-3) var(--space-4); margin: 0; }
 .sa-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); flex-wrap: wrap; }
@@ -175,16 +166,12 @@ button.update-ready { border-color: var(--solar); color: var(--solar); }
 .key-shown code { word-break: break-all; user-select: all; }
 .tag.warn { color: var(--warning); }
 
-/* ---- phones ---- */
-/* Page titles and their buttons share a row on wide screens; on narrow ones the buttons move under the title. */
 .section-head { flex-wrap: wrap; }
 @media (max-width: 760px) {
-  /* iPhone Safari zooms the whole page into any text field smaller than 16px when it gets focus. */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.cell-input), textarea:not(.s-field), select { font-size: 16px; }
 }
 @media (max-width: 700px) { .history li { grid-template-columns: 1fr; gap: 0; padding: 6px 0; } }
 
-/* ---- appearance ---- */
 .brand-custom { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .brand-logo.custom { display: block; max-height: 28px; max-width: 180px; object-fit: contain; }
 .brand-name { font: var(--type-h2); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -218,7 +205,6 @@ textarea.code-input { width: 100%; font: var(--type-code); margin: var(--space-2
 .github-copy summary { cursor: pointer; }
 .app-picks { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
 
-/* Scopes on the service account form (AMY-116) */
 .sa-scopes { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px 22px; flex-basis: 100%; }
 .sa-presets { display: flex; flex-wrap: wrap; gap: 12px; }
 .sa-scope-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 12px; }
@@ -226,7 +212,6 @@ textarea.code-input { width: 100%; font: var(--type-code); margin: var(--space-2
 .sa-scopes label.write::after { content: "change"; margin-left: 6px; font-size: 10px; padding: 0 4px; border: 1px solid currentColor; opacity: .6; }
 .sa-scopes code { font-size: 11px; }
 
-/* Signing up (ADR-0017) */
 .signup { display: flex; flex-direction: column; gap: var(--space-2); }
 .signup-mode { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .signup .warn { color: var(--warning, #e0a030); margin: 0; }

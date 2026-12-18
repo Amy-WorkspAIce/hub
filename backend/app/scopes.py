@@ -14,7 +14,6 @@ SCOPES = ScopeMap(
         Scope("settings:write", "Change settings", "Appearance"),
     ],
     [
-        # People, keys, tokens, backups and the network: never for a service account.
         ("* /api/service-accounts/me", ANY),
         ("* /api/service-account*", NEVER),
         ("* /api/settings/service-account-requests", NEVER),
@@ -35,7 +34,6 @@ SCOPES = ScopeMap(
         ("GET /api/theme", PUBLIC),
         ("GET /api/brand/*", PUBLIC),
         ("GET /api/appearance/*", PUBLIC),
-        # What a service account can be given
         ("GET /api/system", "status:read"),
         ("GET /api/apps", "status:read"),
         ("GET /api/apps/history", "history:read"),
@@ -48,7 +46,6 @@ SCOPES = ScopeMap(
     ],
 )
 
-# Hub grants from before scopes ({}): what a service account could read then (AMY-115).
 OLD_HUB = ["history:read", "logs:read", "status:read"]
 
 

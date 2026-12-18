@@ -39,19 +39,17 @@ log = logging.getLogger(__name__)
 
 FILE = "service-accounts.json"
 KEY_PREFIX = "amy_"
-# Keys made by requesters must be at least this long (amy_ + 32 random url-safe characters).
 MIN_KEY = len(KEY_PREFIX) + 32
 KEY = re.compile(r"^amy_[A-Za-z0-9_-]+$")
 NAME = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
 RESERVED = {"me", "you", "everyone", "all", "admin", "hub", "api", "amy"}
 MAX_PENDING = 20
 REQUEST_DAYS = 14
-# Requests per client address per window.
 MAX_REQUESTS = 5
 REQUEST_WINDOW = 600
 
 
-HUB = "hub"  # the hub itself, as an "app" an account can be given (scopes in app.scopes)
+HUB = "hub"
 HUB_VIEW = {
     "id": HUB,
     "name": "Admin Dashboard",
@@ -91,8 +89,6 @@ class ServiceAccounts:
         self.apps = apps
         self._recent: dict[str, list[float]] = {}
         apps.started_hooks.append(self.sync_app)
-
-    # ------------------------------------------------------------- reading
 
     def _data(self) -> dict:
         data = self.store.read(FILE)
@@ -171,8 +167,6 @@ class ServiceAccounts:
             raise ServiceAccountError("No such service account.", 404)
         return a
 
-    # ------------------------------------------------------------- checks
-
     def _check_name(self, name: str, data: dict, ignore_request: str | None = None) -> str:
         name = (name or "").strip().lstrip("@")
         if not NAME.match(name) or name.lower() in RESERVED:
@@ -216,8 +210,6 @@ class ServiceAccounts:
         return any(a["key_hash"] == h for a in data["accounts"].values()) or any(
             r["key_hash"] == h and r["status"] != "denied" for r in data["requests"].values()
         )
-
-    # ------------------------------------------------------------- admin
 
     async def create(
         self, name: str, description: str, apps: dict[str, dict], by: str
@@ -302,8 +294,6 @@ class ServiceAccounts:
         for app_id in account["apps"]:
             await self._remove_from(app_id, account_id)
         self.store.update(FILE, lambda d: d.get("accounts", {}).pop(account_id, None))
-
-    # ------------------------------------------------------------- requests
 
     def request(
         self, name: str, description: str, apps: dict[str, dict], key: str, client: str
@@ -435,11 +425,9 @@ class ServiceAccounts:
         if not mine:
             return None
         r = max(mine, key=lambda x: x["created_at"])
-        if r["status"] == "approved":  # approved, then the account was revoked
+        if r["status"] == "approved":
             return None
         return {"status": r["status"], "name": r["name"], "requested_at": r["created_at"]}
-
-    # ------------------------------------------------------------- pushing to apps
 
     def _target(self, app_id: str) -> tuple[InstalledApp, str, str] | None:
         app = self.store.get_app(app_id)
@@ -451,7 +439,7 @@ class ServiceAccounts:
         return app, base, key
 
     async def _push(self, app_id: str, account: dict) -> dict:
-        if app_id == HUB:  # nothing to send: the hub checks its own accounts
+        if app_id == HUB:
             from app.scopes import SCOPES
 
             wanted = (account["apps"].get(HUB) or {}).get("scopes")
@@ -528,7 +516,7 @@ class ServiceAccounts:
         """After an app starts: push every account that may use it."""
         if not app.manifest.service_accounts:
             return
-        for attempt in range(self.apps.CONNECT_TRIES):  # the app may still be starting
+        for attempt in range(self.apps.CONNECT_TRIES):
             if attempt:
                 await asyncio.sleep(self.apps.CONNECT_WAIT)
             ok = True

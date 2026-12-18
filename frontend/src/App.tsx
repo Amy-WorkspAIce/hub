@@ -13,7 +13,6 @@ type View = "apps" | "users" | "service-accounts" | "settings" | "account";
 export function App() {
   const api = useMemo(() => new Api(), []);
   const [auth, setAuth] = useState<{ setupRequired: boolean; user: User | null; home?: HomePorts | null } | null>(null);
-  // Apps link to /account ("Change your theme in the hub"); other pages open on Apps.
   const [view, setView] = useState<View>(() => (window.location.pathname === "/account" ? "account" : "apps"));
   const [error, setError] = useState("");
   const [version, setVersion] = useState("");
@@ -48,7 +47,6 @@ export function App() {
     setError(e instanceof Error ? e.message : String(e));
   }, []);
 
-  // The sidebar's update count, also when another page is open.
   useEffect(() => {
     if (!admin) return;
     const load = () =>

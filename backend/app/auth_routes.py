@@ -29,7 +29,6 @@ async def auth_status(request: Request) -> dict:
     return {
         "setup_required": not accounts.any(),
         "user": user.public() if user else None,
-        # Where members sign in once Home is installed (ADR-0017).
         "home": {"port": home.host_port, "https_port": home.https_host_port} if home else None,
     }
 
@@ -107,14 +106,11 @@ async def change_password(
     if accounts.authenticate(record["username"], body.current) is None:
         raise HTTPException(400, "Your current password is wrong.")
     try:
-        accounts.update(user.id, password=body.new)  # ends all of this user's sessions...
+        accounts.update(user.id, password=body.new)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    set_session_cookie(response, request, accounts.start_session(user.id))  # ...except this one
+    set_session_cookie(response, request, accounts.start_session(user.id))
     return {"ok": True}
-
-
-# ------------------------------------------------------------------ user management (admins)
 
 
 @users.get("")

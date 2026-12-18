@@ -46,13 +46,10 @@ class Setting(BaseModel):
     default: str = ""
     secret: bool = False
     required: bool = False
-    # Only ask for this with these variants (empty: all).
     variants: list[str] = []
 
 
 class Provides(BaseModel):
-    # The environment variable the app reads its own API key from. The hub generates the
-    # key at install and hands it to apps that require this service.
     key_env: str = Field(pattern=ENV_NAME)
 
 
@@ -99,39 +96,20 @@ class AppManifest(BaseModel):
     image: str = Field(pattern=r"^[a-z0-9][a-z0-9./_-]*$")
     variants: list[Variant] = Field(default_factory=lambda: [Variant(id="default", name="Default")])
     port: int = Field(ge=1, le=65535)
-    # The same app over HTTPS, if it serves that too (browsers allow the microphone only on
-    # secure pages). Mapped to a host port of its own.
     https_port: int | None = Field(default=None, ge=1, le=65535)
     health: str = "/health"
     data: str | None = "/data"
     settings: list[Setting] = []
     provides: dict[str, Provides] = {}
     requires: dict[str, Requires] = {}
-    # The env var holding the app's own API key (for its web UI and API). The hub generates
-    # it, so its Open button can sign the user in and other apps can be handed the key.
     key_env: str | None = Field(default=None, pattern=ENV_NAME)
-    # Where the app serves MCP (e.g. "/mcp"): the hub registers it with the AI Platform as a
-    # connector, so chat can use the app's tools. Calls use the app's own key (key_env).
     mcp: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
-    # The env var for a secret the hub generates to sign "who is opening this" tokens: Open
-    # then signs people in to the app with their own hub account (see app.identity) instead
-    # of handing them the app's key.
     identity_env: str | None = Field(default=None, pattern=ENV_NAME)
-    # Where the app takes service accounts from the hub (e.g. "/api/service-keys/hub"): the
-    # hub PUTs ``<path>/<account id>`` with the account's name, key hash and grants, and
-    # DELETEs it when the account is revoked or loses the app. Calls use the app's own key.
     service_accounts: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
-    # Everything a service account can be given in the app (AMY-116): the hub shows them as
-    # checkboxes and pushes the chosen ones as ``grants: {"scopes": [...]}``.
     scopes: list[ScopeInfo] = Field(default_factory=list, max_length=100)
-    # Where the app serves the shared files API (amy_common.files, e.g. "/api/files"): Home
-    # lists its files with everyone else's.
     files: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
-    # Set only by the Home app.
     home: HomeInfo | None = None
-    # Parts of the app an admin can turn off (AMY-87).
     features: list[FeatureInfo] = Field(default_factory=list, max_length=50)
-    # False while an app is listed but has no published image yet.
     available: bool = True
 
     @model_validator(mode="after")

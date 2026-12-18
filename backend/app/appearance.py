@@ -24,10 +24,6 @@ MAX_NAME = 40
 MAX_LOGO = 1_000_000
 LOGO_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "svg": "image/svg+xml"}
 
-# Color schemes: the primary action color ("magenta" in the tokens) and Amy's color ("cyan"),
-# each with the text color that sits on it, for dark and light grounds. Every pair is checked
-# for contrast in the tests (text on color 4.5:1, Amy's color as link text on the page 4.5:1,
-# the primary color against the page 3:1).
 ACCENTS: dict[str, dict] = {
     "neon": {
         "label": "Neon (Amy-WorkspAIce)",
@@ -61,7 +57,6 @@ ACCENTS: dict[str, dict] = {
     },
 }
 
-# Stronger text and lines, for people who find the muted purples hard to read.
 HIGH_CONTRAST = {
     "dark": {
         "--ink-muted": "#E4DCF7",
@@ -148,7 +143,6 @@ def build_css(theme: dict, custom: list[str]) -> str:
     if theme["accent"] != "neon":
         spec = ACCENTS[theme["accent"]]
         rules += _for_modes(_accent_props(spec["dark"]), _accent_props(spec["light"]))
-        # Tints and glows follow the colors instead of the brand's fixed values.
         rules.append(
             _block(
                 ":root, :root[data-theme]",
@@ -179,8 +173,6 @@ class Appearance:
     def __init__(self, store, data_dir: Path):
         self.store = store
         self.logo_dir = data_dir / "branding"
-
-    # ------------------------------------------------------------- suite
 
     def settings(self) -> dict:
         s = self.store.read("appearance.json")
@@ -219,8 +211,6 @@ class Appearance:
         self.store.update("appearance.json", lambda d: d.update(changes))
         return self.settings()
 
-    # ------------------------------------------------------------- logo
-
     def logo(self) -> tuple[Path, str] | None:
         for ext, mime in LOGO_TYPES.items():
             path = self.logo_dir / f"logo.{ext}"
@@ -243,8 +233,6 @@ class Appearance:
         for ext in LOGO_TYPES:
             (self.logo_dir / f"logo.{ext}").unlink(missing_ok=True)
 
-    # ------------------------------------------------------------- people
-
     def own(self, user_id: str) -> dict:
         return self.store.read("themes.json").get(user_id, {})
 
@@ -255,8 +243,6 @@ class Appearance:
 
     def forget(self, user_id: str) -> None:
         self.store.update("themes.json", lambda d: d.pop(user_id, None))
-
-    # ------------------------------------------------------------- what apps get
 
     def resolve(self, user_id: str | None) -> dict:
         theme = dict(self.settings()["default"])

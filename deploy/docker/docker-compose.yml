@@ -1,5 +1,3 @@
-# Amy-WorkspAIce Hub. Start it, open http://<host>:8480, and install apps from there.
-# The API key is printed in the logs on first start: docker compose logs hub
 services:
   hub:
     image: ghcr.io/amy-workspaice/hub:latest
@@ -9,13 +7,7 @@ services:
       - "8480:8480"
     volumes:
       - ./hub-data:/data
-      # Lets the hub create and manage the app containers. This is root-level access
-      # to the host's Docker, like Portainer or Umbrel; only run a hub you trust.
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
-      # Optional: keep app data in host folders instead of Docker volumes.
-      # AMY_APPS_DIR: /srv/amy
-      # Optional: a GitHub token (classic, repo + read:packages) for private apps.
-      # AMY_GITHUB_TOKEN: ghp_...
       PUID: "1000"
       PGID: "1000"

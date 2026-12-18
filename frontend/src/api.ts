@@ -1,4 +1,3 @@
-// Client for the hub API. Signed-in browsers use the session cookie the hub sets.
 
 function storageGet(key: string): string {
   try {
@@ -28,7 +27,6 @@ export class Api {
     const resp = await fetch(path, {
       ...init,
       credentials: "same-origin",
-      // The hub only accepts cookie-signed changes that carry this header (cross-site pages can't add it).
       headers: { "Content-Type": "application/json", "x-amy-hub": "1", ...init.headers },
     });
     if (resp.status === 401) throw new AuthError("Your session ended. Sign in again.");
@@ -230,7 +228,7 @@ export type InstalledApp = {
   provides: string[];
   requires: string[];
   has_key: boolean;
-  accounts?: boolean; // Open signs you in with your own account
+  accounts?: boolean;
   settings: Record<string, string>;
   state: string;
   status: string;

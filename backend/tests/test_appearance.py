@@ -24,11 +24,11 @@ def contrast(a: str, b: str) -> float:
 @pytest.mark.parametrize("mode", ["dark", "light"])
 def test_every_color_scheme_is_readable(accent, mode):
     primary, on_primary, assistant, on_assistant = appearance.ACCENTS[accent][mode]
-    assert contrast(primary, on_primary) >= 4.5  # button text
+    assert contrast(primary, on_primary) >= 4.5
     assert contrast(assistant, on_assistant) >= 4.5
     for page in PAGES[mode]:
-        assert contrast(assistant, page) >= 4.5  # links and Amy's text
-        assert contrast(primary, page) >= 3  # buttons and focus against the page
+        assert contrast(assistant, page) >= 4.5
+        assert contrast(primary, page) >= 3
 
 
 @pytest.mark.parametrize("mode", ["dark", "light"])
@@ -40,7 +40,7 @@ def test_high_contrast_text_is_stronger(mode):
 
 def test_css_follows_the_theme():
     base = {"mode": "dark", "accent": "neon", "contrast": "normal", "font": "brand"}
-    assert appearance.build_css(base, []) == ""  # the brand tokens as they are
+    assert appearance.build_css(base, []) == ""
     ocean = appearance.build_css({**base, "accent": "ocean", "contrast": "high"}, ["a{b:c}"])
     assert "--magenta: #4D9BFF" in ocean and ':root[data-theme="light"]' in ocean
     assert "prefers-color-scheme: light" in ocean and "--ink-muted: #E4DCF7" in ocean
@@ -52,7 +52,6 @@ def test_css_follows_the_theme():
 
 def test_people_pick_their_own_theme_over_the_defaults(client):
     setup_admin(client)
-    # Defaults until you choose; only what you choose overrides them.
     got = client.get("/api/theme").json()
     assert got["theme"] == appearance.DEFAULT and got["signed_in"] is True and got["css"] == ""
     r = client.put("/api/account/theme", headers=H, json={"mode": "light", "accent": "forest"})
@@ -61,14 +60,12 @@ def test_people_pick_their_own_theme_over_the_defaults(client):
     assert got["theme"]["mode"] == "light" and "--magenta: #15803D" in got["css"]
     assert got["account_url"].endswith("/account")
     assert client.put("/api/account/theme", headers=H, json={"mode": "pink"}).status_code == 400
-    assert client.put("/api/account/theme", json={"mode": "dark"}).status_code == 403  # CSRF
+    assert client.put("/api/account/theme", json={"mode": "dark"}).status_code == 403
 
-    # The admin changes the default contrast: it reaches you, your own picks stay.
     client.put("/api/settings/appearance", headers=H, json={"default": {"contrast": "high"}})
     got = client.get("/api/theme").json()["theme"]
     assert got == {"mode": "light", "accent": "forest", "contrast": "high", "font": "brand"}
 
-    # Signed out: the suite defaults.
     client.post("/api/auth/logout")
     assert client.get("/api/theme").json()["theme"]["mode"] == "dark"
     assert client.get("/api/theme").json()["signed_in"] is False
@@ -104,7 +101,6 @@ def test_admins_set_name_logo_and_custom_css(client):
     bad = client.put("/api/settings/appearance", headers=AUTH, json={"css": {"../x": "a"}})
     assert bad.status_code == 400
 
-    # Logo: real images only, served sandboxed, gone when removed.
     assert client.get("/api/theme").json()["brand"]["logo"] is None
     png = b"\x89PNG\r\n\x1a\n" + b"0" * 64
     assert (
@@ -125,7 +121,6 @@ def test_admins_set_name_logo_and_custom_css(client):
     client.delete("/api/settings/appearance/logo", headers=AUTH)
     assert client.get("/api/brand/logo").status_code == 404
 
-    # Members can't change the suite.
     client.post(
         "/api/users",
         headers=AUTH,
