@@ -66,6 +66,14 @@ class HomeInfo(BaseModel):
     url_env: str = Field(pattern=ENV_NAME)
 
 
+class ActsForPeople(BaseModel):
+    """The app may call other apps as one of the people using it (the AI Platform, so Amy
+    works as the person she's helping). The hub puts its own address in ``url_env`` and gives
+    this app's key 5-minute access tokens at ``POST /api/people/tokens``."""
+
+    url_env: str = Field(pattern=ENV_NAME)
+
+
 class FeatureInfo(BaseModel):
     """A part of the app an admin can turn off (AMY-87), e.g. Tasks' calendar. Apps get the
     choices with the theme (``features`` in GET /api/theme?app=<id>) and hide what's off."""
@@ -109,6 +117,7 @@ class AppManifest(BaseModel):
     scopes: list[ScopeInfo] = Field(default_factory=list, max_length=100)
     files: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     home: HomeInfo | None = None
+    acts_for_people: ActsForPeople | None = None
     features: list[FeatureInfo] = Field(default_factory=list, max_length=50)
     available: bool = True
 

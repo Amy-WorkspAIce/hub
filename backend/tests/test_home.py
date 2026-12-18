@@ -141,3 +141,32 @@ def test_homes_key_never_leaves_the_hub(client, docker, github):
     assert client.get("/api/apps/home/credentials", headers=AUTH).status_code == 400
     out = client.get("/api/apps/home/sign-in", headers=H).json()
     assert "key" not in out and "identity" not in out
+
+
+def test_ai_platform_acts_for_people(client, docker, github):
+    from tests.fakes import AI_MANIFEST
+
+    setup_admin(client)
+    github.manifests["Amy-WorkspAIce/ai-platform"] = {
+        **AI_MANIFEST, "identity_env": "AMY_HUB_SECRET",
+        "acts_for_people": {"url_env": "AMY_HUB_URL"}}  # fmt: skip
+    env = install_home(client, docker, github)
+    ai_env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
+    assert ai_env["AMY_HUB_URL"] == "http://amy-hub:8480"
+    ai = {"Authorization": f"Bearer {ai_env['AMY_API_KEY']}"}
+    home = {"Authorization": f"Bearer {env['AMY_API_KEY']}"}
+    body = {"username": "alex", "app_id": "tavern"}
+
+    r = client.post("/api/people/tokens", headers=ai, json=body)
+    c = claims(r.json()["access"])
+    assert r.status_code == 200 and c["kind"] == "access" and c["name"] == "alex"
+    assert c["aud"] == "tavern" and c["role"] == "admin"
+    assert client.post("/api/people/tokens", headers=home, json=body).status_code == 401
+    assert client.post("/api/people/tokens", headers=AUTH, json=body).status_code == 401
+    assert client.post("/api/people/tokens", json=body).status_code == 401
+    nobody = {"username": "nobody", "app_id": "tavern"}
+    assert client.post("/api/people/tokens", headers=ai, json=nobody).status_code == 404
+    itself = {"username": "alex", "app_id": "ai-platform"}
+    assert client.post("/api/people/tokens", headers=ai, json=itself).status_code == 400
+    no_accounts = {"username": "alex", "app_id": "home"}
+    assert client.post("/api/people/tokens", headers=ai, json=no_accounts).status_code == 400

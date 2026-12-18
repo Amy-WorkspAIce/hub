@@ -115,7 +115,18 @@ def home_app(
         raise HTTPException(401, "Only the Home app can call this.")
 
 
+def acting_app(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
+) -> str:
+    """Only an installed app whose manifest has ``acts_for_people``, with its own key."""
+    app = request.app.state.apps.acting_app(credentials.credentials) if credentials else None
+    if app is None:
+        raise HTTPException(401, "Only apps that act for people can call this.")
+    return app.id
+
+
 home = APIRouter(prefix="/api/home", dependencies=[Depends(home_app)])
+people = APIRouter(prefix="/api/people")
 admin = APIRouter(prefix="/api/signup", dependencies=[Depends(require_admin)])
 
 
@@ -269,6 +280,31 @@ async def home_token(request: Request, body: TokenIn) -> dict:
         return {"access": manager.access(body.app_id, me["id"], me["username"], me["role"])}
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+class PersonTokenIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    app_id: str = Field(max_length=64)
+
+
+@people.post("/tokens")
+async def person_token(
+    request: Request, body: PersonTokenIn, caller: str = Depends(acting_app)
+) -> dict:
+    """A 5-minute token for calling another app's API as this person (the AI Platform, when
+    Amy uses that app's tools for someone)."""
+    user = request.app.state.accounts.find(body.username)
+    if user is None:
+        raise HTTPException(404, "There's no account with that name.")
+    if body.app_id == caller:
+        raise HTTPException(400, "An app doesn't need a token for itself.")
+    try:
+        token = request.app.state.apps.access(
+            body.app_id, user["id"], user["username"], user["role"]
+        )
+    except AppError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"access": token, "expires_in": 300}
 
 
 def _home_info(request: Request) -> dict | None:

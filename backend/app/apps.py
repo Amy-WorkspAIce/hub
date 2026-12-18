@@ -388,8 +388,11 @@ class AppManager:
         env = app.env
         if app.own_frontend:
             env = {**env, "AMY_STATIC_DIR": FRONTEND_DIR}
+        hub_url = f"http://{self.hub_name or 'amy-hub'}:8480"
         if app.manifest.home:
-            env = {**env, app.manifest.home.url_env: f"http://{self.hub_name or 'amy-hub'}:8480"}
+            env = {**env, app.manifest.home.url_env: hub_url}
+        if app.manifest.acts_for_people:
+            env = {**env, app.manifest.acts_for_people.url_env: hub_url}
         if self.settings.tz and "TZ" not in env:
             return {"TZ": self.settings.tz, **env}
         return env
@@ -825,6 +828,15 @@ class AppManager:
         name = home.manifest.own_key_env() if home else None
         key = home.env.get(name) if home and name else None
         return bool(key) and hmac.compare_digest(token.encode(), key.encode())
+
+    def acting_app(self, token: str) -> InstalledApp | None:
+        """The installed app that may act for people (``acts_for_people``) whose key this is."""
+        for app in self.store.apps().values():
+            name = app.manifest.own_key_env() if app.manifest.acts_for_people else None
+            key = app.env.get(name) if name else None
+            if key and hmac.compare_digest(token.encode(), key.encode()):
+                return app
+        return None
 
     def access(self, app_id: str, user_id: str, username: str, role: str) -> str:
         """A 5-minute token for calling the app's API as this person (ADR-0017)."""

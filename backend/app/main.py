@@ -101,6 +101,7 @@ def create_app(
     app.include_router(routes.admin)
     app.include_router(auth_routes.public)
     app.include_router(home.home)
+    app.include_router(home.people)
     app.include_router(home.admin)
     app.include_router(auth_routes.users)
     app.include_router(appearance_routes.public)
