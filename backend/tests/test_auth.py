@@ -229,3 +229,9 @@ def test_deleting_an_account_tells_apps_that_take_hub_accounts(client, docker, g
     events = client.get("/api/apps/history", headers=AUTH).json()["events"]
     assert any(e["kind"] == "account removed" and e["app"] == "tavern" for e in events)
     assert client.delete(f"/api/users/{sam['id']}", headers=H).status_code == 404
+
+
+def test_home_address_is_public_and_readable_from_apps(client):
+    r = client.get("/api/auth/home-address")
+    assert r.status_code == 200 and r.json() is None
+    assert r.headers["access-control-allow-origin"] == "*"

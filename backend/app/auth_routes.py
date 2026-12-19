@@ -3,6 +3,7 @@
 import hmac
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.auth import COOKIE, User, current_user, require_admin, set_session_cookie
@@ -31,6 +32,15 @@ async def auth_status(request: Request) -> dict:
         "user": user.public() if user else None,
         "home": {"port": home.host_port, "https_port": home.https_host_port} if home else None,
     }
+
+
+@public.get("/home-address")
+async def home_address(request: Request) -> JSONResponse:
+    """Where Home is (its ports), for apps that link to "open this in its app" through Home.
+    Public and readable from any origin: it holds nothing but port numbers."""
+    home = request.app.state.apps.home()
+    body = {"port": home.host_port, "https_port": home.https_host_port} if home else None
+    return JSONResponse(body, headers={"Access-Control-Allow-Origin": "*"})
 
 
 class SetupRequest(BaseModel):

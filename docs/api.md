@@ -15,6 +15,7 @@ docs (OpenAPI) are at `/docs` on a running hub.
 | Method | Path | Who | |
 |---|---|---|---|
 | GET | `/api/auth/status` | anyone | Whether the hub still needs its first admin, and who's signed in. |
+| GET | `/api/auth/home-address` | anyone, any origin | `{"port", "https_port"}` of Home, or null: for apps that link "open this in its app" through Home (`/open/<app>?path=`). |
 | POST | `/api/auth/setup` | anyone | `{api_key, username, password}`: create the first admin (needs the hub key once). |
 | POST | `/api/auth/login` | anyone | `{username, password}`: sign in (sets the cookie). Failed attempts are rate limited. |
 | POST | `/api/auth/logout` | anyone | Sign out. |
