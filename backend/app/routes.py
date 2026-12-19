@@ -367,6 +367,23 @@ async def sign_in(request: Request, app_id: str, user: User = Depends(current_us
         raise HTTPException(400, str(exc)) from exc
 
 
+@status.get("/hub/logs")
+async def hub_logs(request: Request, tail: int = 500, user: User = Depends(status_admin)) -> dict:
+    """The hub's own log (newest last): what it did, and errors from its background jobs."""
+    from app.main import hub_log
+
+    text = hub_log(request.app.state.settings.data_dir, max(1, min(tail, 5000)))
+    return {"logs": redact(text) if user.role == "service" else text}
+
+
+@status.get("/hub/history")
+async def hub_history(
+    request: Request, limit: int = 100, user: User = Depends(status_admin)
+) -> dict:
+    """The hub's own events: when it started, and its watchdog failing."""
+    return {"events": _manager(request).history("hub", max(1, min(limit, 300)))}
+
+
 @status.get("/apps/{app_id}/logs")
 async def logs(
     request: Request, app_id: str, tail: int = 200, user: User = Depends(status_admin)

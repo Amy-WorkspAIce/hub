@@ -590,3 +590,108 @@ def test_stopped_apps_are_connected_but_stay_stopped(client, docker, github):
     wait_job(client, "ai-platform")
     events = client.get("/api/apps/tavern/history", headers=AUTH).json()["events"]
     assert [e["kind"] for e in events].count("connected") == 1
+
+
+def test_docker_events_say_who_removed_a_container(client, docker):
+    apps = client.app.state.apps
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+
+    def event(action, **attrs):
+        return {"Type": "container", "Action": action, "time": int(time.time()),
+                "Actor": {"Attributes": {"amy.hub.app": "ai-platform", **attrs}}}  # fmt: skip
+
+    apps.expected.clear()
+    apps.on_docker_event(event("kill", signal="15"))
+    apps.on_docker_event(event("die", exitCode="143"))
+    apps.on_docker_event(event("destroy"))
+    apps.on_docker_event({"Action": "destroy", "Actor": {"Attributes": {}}})
+    hist = client.get("/api/apps/ai-platform/history", headers=AUTH).json()["events"]
+    kinds = [e["kind"] for e in hist]
+    assert kinds[:2] == ["removed outside the hub", "stopped outside the hub"]
+    assert "crashed" not in kinds and "signal 15" not in hist[1]["detail"]
+    assert "15" in hist[1]["detail"]
+
+    apps.on_docker_event(event("die", exitCode="1"))
+
+    client.post("/api/apps/ai-platform/update", headers=AUTH)
+    wait_job(client, "ai-platform")
+    apps.on_docker_event(event("kill", signal="9"))
+    apps.on_docker_event(event("destroy"))
+    first = client.get("/api/apps/ai-platform/history", headers=AUTH).json()["events"][0]
+    assert first["kind"] == "container removed" and "update" in first["detail"]
+
+
+def test_a_crash_without_a_kill_is_recorded(client, docker):
+    apps = client.app.state.apps
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    apps.expected.clear()
+    apps.on_docker_event({"Action": "die", "time": int(time.time()),
+                          "Actor": {"Attributes": {"amy.hub.app": "ai-platform",
+                                                   "exitCode": "1"}}})  # fmt: skip
+    first = client.get("/api/apps/ai-platform/history", headers=AUTH).json()["events"][0]
+    assert first["kind"] == "crashed" and "code 1" in first["detail"]
+
+
+def test_the_docker_event_stream_is_read(tmp_path):
+    import asyncio
+
+    import httpx
+
+    from app.docker import Docker
+
+    lines = [{"Action": "destroy", "timeNano": 1}, {"Action": "kill", "timeNano": 2}]
+
+    def handle(request):
+        assert request.url.path == "/events"
+        assert json.loads(request.url.params["filters"])["type"] == ["container"]
+        return httpx.Response(200, text="\n".join(json.dumps(x) for x in lines) + "\nnot json\n")
+
+    async def read():
+        d = Docker("tcp://docker:2375", transport=httpx.MockTransport(handle))
+        out = [e async for e in d.events({"type": ["container"]}, since=5)]
+        await d.close()
+        return out
+
+    assert [e["Action"] for e in asyncio.run(read())] == ["destroy", "kill"]
+
+
+def test_watchdog_errors_are_recorded_and_others_still_checked(tmp_path, client, docker):
+    import asyncio
+
+    (tmp_path / "apps.d").mkdir(exist_ok=True)
+    (tmp_path / "apps.d" / "docs.json").write_text(json.dumps({
+        "schema": 1, "id": "docs", "name": "Docs", "image": "ghcr.io/amy-workspaice/docs",
+        "port": 8500, "key_env": "AMY_API_KEY",
+    }))  # fmt: skip
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    apps = client.app.state.apps
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/apps", headers=AUTH, json={"id": "docs"})
+    wait_job(client, "docs")
+    del docker.containers["amy-docs"]
+    real = apps.docker.inspect
+
+    async def broken(name):
+        if name == "amy-ai-platform":
+            raise RuntimeError("socket hiccup")
+        return await real(name)
+
+    apps.docker.inspect = broken
+    assert asyncio.run(apps.watch()) == ["docs"]
+    asyncio.run(apps.watch())
+    errors = [e for e in client.get("/api/apps/ai-platform/history", headers=AUTH).json()[
+        "events"] if e["kind"] == "watchdog error"]  # fmt: skip
+    assert len(errors) == 1 and "socket hiccup" in errors[0]["detail"]
+
+
+def test_the_hubs_own_log_and_history(client):
+    import logging
+
+    logging.getLogger("app.test").warning("Something to find later key=abc123")
+    logs = client.get("/api/hub/logs?tail=50", headers=AUTH).json()["logs"]
+    assert "Something to find later" in logs
+    events = client.get("/api/hub/history", headers=AUTH).json()["events"]
+    assert events and events[-1]["kind"] == "started"

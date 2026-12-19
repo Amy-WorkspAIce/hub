@@ -24,6 +24,12 @@ pick as their own containers, connects them to each other, and keeps them update
   wasn't ready at boot) is started; one whose container disappeared (e.g. an update cut short)
   is recreated from its saved settings, with its data intact. A failed update restores the app
   straight away. What happened is kept in each app's **history** (Logs & history).
+- **Tracing problems** (v0.20): the hub follows Docker's events for its apps, so the history
+  says when a container was stopped, crashed, ran out of memory or was removed, and whether
+  the hub did it (an update, repair, stop or removal, with the reason) or something else on
+  the server did (a cleanup or backup job). Watchdog errors go in the history too, and the
+  hub's own log is kept in `<data>/logs/hub.log` across restarts: `GET /api/hub/logs`
+  (logs:read) and `GET /api/hub/history` (history:read) for admins and bots.
 - **Sign in once:** Open signs you in to apps with your own hub account (apps that support it,
   like Tasks), so each person sees their own things; older apps get the key the hub generated.
 - **Home for everyone, the Admin Dashboard for admins** (v0.15, ADR-0017): install the

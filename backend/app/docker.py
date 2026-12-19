@@ -158,6 +158,26 @@ class Docker:
             if exc.status != 304:
                 raise
 
+    async def events(self, filters: dict, since: float | None = None):
+        """Docker's event stream (``GET /events``), one event dict at a time, until the
+        daemon closes it. Raises DockerError if Docker can't be reached."""
+        params = {"filters": json.dumps(filters)}
+        if since:
+            params["since"] = str(int(since))
+        try:
+            async with self.client.stream("GET", "/events", params=params, timeout=None) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()
+                    raise DockerError(resp.text[:200], resp.status_code)
+                async for line in resp.aiter_lines():
+                    if line.strip():
+                        try:
+                            yield json.loads(line)
+                        except ValueError:
+                            continue
+        except httpx.HTTPError as exc:
+            raise DockerError(f"Can't reach Docker: {exc}") from exc
+
     async def restart(self, name: str) -> None:
         await self._request("POST", f"/containers/{name}/restart", timeout=90)
 

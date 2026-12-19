@@ -3,7 +3,9 @@
 import asyncio
 import contextlib
 import logging
+import logging.handlers
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 from amy_common.backup import apply_pending_restore
@@ -52,17 +54,23 @@ def create_app(
             if settings.update_check_hours > 0
             else None
         )
+        log_file = _log_to_file(settings.data_dir)
+        app.state.apps.record("hub", "started", f"The hub {__version__} started")
         watcher = asyncio.create_task(_watch_apps(app))
+        follower = asyncio.create_task(app.state.apps.follow_docker_events())
         joiner = asyncio.create_task(_join_network(app))
         backer = asyncio.create_task(_back_up_daily(app))
         yield
-        for task in (checker, watcher, joiner, backer):
+        for task in (checker, watcher, follower, joiner, backer):
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
         await app.state.docker.close()
         await app.state.http.aclose()
+        if log_file:
+            logging.getLogger().removeHandler(log_file)
+            log_file.close()
 
     restored = apply_pending_restore(settings.data_dir, exclude=["backups"])
     if restored:
@@ -149,14 +157,52 @@ async def _check_updates_regularly(app: FastAPI) -> None:
         await asyncio.sleep(app.state.settings.update_check_hours * 3600)
 
 
+LOG_NAME = "hub.log"
+
+
+def _log_to_file(data_dir: Path) -> logging.Handler | None:
+    """Keep the hub's own log in ``<data>/logs/hub.log`` (two 1 MB files), so it survives
+    restarts and admins and bots with logs:read can read it (``GET /api/hub/logs``)."""
+    try:
+        folder = Path(data_dir) / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            folder / LOG_NAME, maxBytes=1 << 20, backupCount=1, encoding="utf-8"
+        )
+    except OSError:
+        logging.getLogger(__name__).exception("Can't keep the hub's log in a file")
+        return None
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.getLogger().addHandler(handler)
+    return handler
+
+
+def hub_log(data_dir: Path, tail: int) -> str:
+    """The last ``tail`` lines of the hub's own log."""
+    folder = Path(data_dir) / "logs"
+    lines: list[str] = []
+    for name in (f"{LOG_NAME}.1", LOG_NAME):
+        path = folder / name
+        if path.exists():
+            lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return "\n".join(lines[-tail:])
+
+
 async def _watch_apps(app: FastAPI) -> None:
-    """Every minute, start apps that failed to start (see AppManager.watch)."""
+    """Every minute, start apps that failed to start (see AppManager.watch). A failure is
+    written to the history too (once per different error), not only the log."""
     await asyncio.sleep(30)
+    last = ""
     while True:
         try:
             await app.state.apps.watch()
-        except Exception:  # noqa: BLE001
+            last = ""
+        except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).exception("App watchdog failed")
+            text = f"{exc.__class__.__name__}: {exc}"
+            if text != last:
+                last = text
+                app.state.apps.record("hub", "watchdog failed", text)
         await asyncio.sleep(60)
 
 

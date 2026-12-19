@@ -105,6 +105,9 @@ class AppManager:
         self.revivals: dict[str, tuple[int, float]] = {}
         self.updates_checked_at: float = 0
         self.seen: dict[str, str] = {}
+        self.expected: dict[str, tuple[float, str]] = {}
+        self.last_kill: dict[str, float] = {}
+        self.watch_errors: dict[str, str] = {}
         self.removing: set[str] = set()
         self.hub_name: str | None = None
 
@@ -122,6 +125,81 @@ class AppManager:
             del events[: -self.HISTORY_KEEP]
 
         self.store.update("history.json", add)
+
+    def expect(self, app_id: str, why: str) -> None:
+        """The hub is about to stop, recreate or remove an app's container: Docker's events
+        for it in the next few minutes are the hub's own doing (see ``on_docker_event``)."""
+        self.expected[app_id] = (time.time(), why)
+
+    EXPECT_FOR = 300
+
+    def _by_hub(self, app_id: str, at: float) -> str | None:
+        when, why = self.expected.get(app_id, (0.0, ""))
+        return why if -2 <= at - when < self.EXPECT_FOR else None
+
+    def on_docker_event(self, event: dict) -> None:
+        """Note in the history what Docker did to an app's container, so a container that
+        disappears can be traced: removed by the hub (and why) or by something else on the
+        server (a cleanup or backup job, another tool), and when."""
+        attrs = (event.get("Actor") or {}).get("Attributes") or {}
+        app_id = attrs.get(LABEL)
+        if not app_id:
+            return
+        action = (event.get("Action") or event.get("status") or "").split(":")[0]
+        nano = event.get("timeNano")
+        at = int(nano) / 1e9 if nano else float(event.get("time") or time.time())
+        hub = self._by_hub(app_id, at)
+        clock = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(at)) + "Z"
+        if action == "destroy":
+            if hub:
+                self.record(app_id, "container removed", f"The hub removed it at {clock} ({hub})")
+            else:
+                self.record(
+                    app_id,
+                    "removed outside the hub",
+                    f"Its container was removed at {clock} by something other than the hub "
+                    "(no update, repair or removal was running here). Look for a cleanup, "
+                    "backup or update job on the server that runs at that time.",
+                )
+        elif action == "kill" and not hub:
+            self.last_kill[app_id] = at
+            self.record(
+                app_id,
+                "stopped outside the hub",
+                f"Docker sent it {attrs.get('signal') or 'a signal'} at {clock}, asked by "
+                "something other than the hub",
+            )
+        elif action == "die" and not hub and at - self.last_kill.get(app_id, 0) > 60:
+            self.record(
+                app_id, "crashed", f"Its process ended by itself at {clock} with code "
+                f"{attrs.get('exitCode', '?')}"
+            )  # fmt: skip
+        elif action == "oom":
+            self.record(app_id, "out of memory", f"Docker reported it ran out of memory at {clock}")
+
+    async def follow_docker_events(self) -> None:
+        """Keep reading Docker's events for app containers (reconnecting, without missing
+        or repeating any) and record them."""
+        since = time.time()
+        last = 0
+        while True:
+            try:
+                async for ev in self.docker.events(
+                    {"type": ["container"], "label": [LABEL],
+                     "event": ["destroy", "kill", "die", "oom"]}, since,
+                ):  # fmt: skip
+                    nano = int(ev.get("timeNano") or 0)
+                    if nano and nano <= last:
+                        continue
+                    last = nano or last
+                    since = float(ev.get("time") or since)
+                    try:
+                        self.on_docker_event(ev)
+                    except Exception:  # noqa: BLE001
+                        log.exception("Couldn't record a Docker event")
+            except DockerError as exc:
+                log.warning("Docker's event stream stopped: %s", exc)
+            await asyncio.sleep(10)
 
     def history(self, app_id: str | None = None, limit: int = 50) -> list[dict]:
         events = self.store.read("history.json").get("events", [])
@@ -341,6 +419,7 @@ class AppManager:
             self._connect_soon(app)
         except (DockerError, AppError) as exc:
             job.error = str(exc)
+            self.expect(app.id, "its install failed")
             await self.docker.remove(self.container(app.id))
         finally:
             job.done = True
@@ -370,6 +449,7 @@ class AppManager:
 
     async def _create(self, app: InstalledApp, job: Job) -> None:
         name = self.container(app.id)
+        self.expect(app.id, f"making its container again: {job.action}")
         await self.docker.remove(name)
         mode = await self.gpu_mode() if app.gpu else None
         try:
@@ -512,6 +592,7 @@ class AppManager:
         job = Job(app.id, "repair")
         try:
             await self.docker.ensure_network(self.settings.network)
+            self.expect(app.id, f"repair: {why}")
             await self.docker.remove(self.container(app.id))
             try:
                 await self._create(app, job)
@@ -529,10 +610,12 @@ class AppManager:
 
     async def stop(self, app_id: str) -> None:
         self._get(app_id)
+        self.expect(app_id, "stopped from the hub")
         await self.docker.stop(self.container(app_id))
 
     async def restart(self, app_id: str) -> None:
         app = self._get(app_id)
+        self.expect(app_id, "restarted from the hub")
         await self.docker.restart(self.container(app_id))
         self._connect_soon(app)
 
@@ -565,12 +648,14 @@ class AppManager:
                 await self._pull(app, job)
                 job.phase = "Recreating container"
                 await self.docker.ensure_network(self.settings.network)
+                self.expect(app_id, "update")
                 await self.docker.remove(self.container(app_id))
                 await self._create(app, job)
                 self.store.save_app(app)
                 await self.docker.start(self.container(app_id))
                 await self._wire_dependents(app, job)
                 job.phase = "Updated"
+                self.record(app_id, "updated", f"Updated to the latest {app.manifest.image} image")
                 self._connect_soon(app)
                 await self.prune_images()
                 self.updates[app_id] = {
@@ -711,6 +796,7 @@ class AppManager:
         self.removing.add(app_id)
         try:
             await self._disconnect(app)
+            self.expect(app_id, "the app was removed in the hub")
             await self.docker.remove(self.container(app_id))
             if delete_data and app.manifest.data:
                 if self.settings.apps_dir:
@@ -800,53 +886,62 @@ class AppManager:
         started = []
         now = time.time()
         for app_id in self.store.apps():
-            job = self.jobs.get(app_id)
-            if (job and not job.done) or app_id in self.removing:
-                continue
-            info = await self.docker.inspect(self.container(app_id))
-            state = (info or {}).get("State") or {}
-            running = bool(state.get("Running") or state.get("Status") == "running")
-            now_seen = (
-                "running" if running else ("missing" if not info else state.get("Status", "?"))
-            )
-            before = self.seen.get(app_id)
-            self.seen[app_id] = now_seen
-            if running:
-                self.revivals.pop(app_id, None)
-                if before and before != "running":
-                    self.record(app_id, "running", f"Running again (was {before})")
-                continue
-            if now_seen != before:
-                if not info:
-                    self.record(app_id, "missing", "Its container was gone")
-                else:
-                    when = state.get("FinishedAt") or ""
-                    self.record(
-                        app_id,
-                        "stopped",
-                        stop_reason(state)
-                        + ("" if when.startswith("0001") else f" at {when[:19]}Z"),
-                    )
-            needs_start = bool(state.get("Error") or state.get("Status") == "created")
-            if info and not needs_start:
-                continue
-            attempts, next_at = self.revivals.get(app_id, (0, 0.0))
-            if now < next_at:
-                continue
-            self.revivals[app_id] = (attempts + 1, now + min(60 * 2**attempts, 1800))
             try:
-                if not info:
-                    await self.recreate(self.store.apps()[app_id], "Its container was missing")
-                else:
-                    log.warning(
-                        "Starting %s, which failed to start: %s", app_id, stop_reason(state)
-                    )
-                    await self.docker.start(self.container(app_id))
-                    self.record(app_id, "started", f"Started it after: {stop_reason(state)}")
-                started.append(app_id)
-            except (DockerError, AppError) as exc:
-                log.warning("Couldn't start %s: %s", app_id, exc)
+                if await self._watch_one(app_id, now):
+                    started.append(app_id)
+                self.watch_errors.pop(app_id, None)
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Watching %s failed", app_id)
+                text = f"{exc.__class__.__name__}: {exc}"
+                if self.watch_errors.get(app_id) != text:
+                    self.watch_errors[app_id] = text
+                    self.record(app_id, "watchdog error", f"Checking it failed: {text}")
         return started
+
+    async def _watch_one(self, app_id: str, now: float) -> bool:
+        """One app's turn in ``watch``. Returns whether it was started."""
+        job = self.jobs.get(app_id)
+        if (job and not job.done) or app_id in self.removing:
+            return False
+        info = await self.docker.inspect(self.container(app_id))
+        state = (info or {}).get("State") or {}
+        running = bool(state.get("Running") or state.get("Status") == "running")
+        now_seen = "running" if running else ("missing" if not info else state.get("Status", "?"))
+        before = self.seen.get(app_id)
+        self.seen[app_id] = now_seen
+        if running:
+            self.revivals.pop(app_id, None)
+            if before and before != "running":
+                self.record(app_id, "running", f"Running again (was {before})")
+            return False
+        if now_seen != before:
+            if not info:
+                self.record(app_id, "missing", "Its container was gone")
+            else:
+                when = state.get("FinishedAt") or ""
+                self.record(
+                    app_id,
+                    "stopped",
+                    stop_reason(state) + ("" if when.startswith("0001") else f" at {when[:19]}Z"),
+                )
+        needs_start = bool(state.get("Error") or state.get("Status") == "created")
+        if info and not needs_start:
+            return False
+        attempts, next_at = self.revivals.get(app_id, (0, 0.0))
+        if now < next_at:
+            return False
+        self.revivals[app_id] = (attempts + 1, now + min(60 * 2**attempts, 1800))
+        try:
+            if not info:
+                await self.recreate(self.store.apps()[app_id], "Its container was missing")
+            else:
+                log.warning("Starting %s, which failed to start: %s", app_id, stop_reason(state))
+                await self.docker.start(self.container(app_id))
+                self.record(app_id, "started", f"Started it after: {stop_reason(state)}")
+            return True
+        except (DockerError, AppError) as exc:
+            log.warning("Couldn't start %s: %s", app_id, exc)
+        return False
 
     async def logs(self, app_id: str, tail: int = 200) -> str:
         self._get(app_id)

@@ -40,6 +40,8 @@ SCOPES = ScopeMap(
         ("GET /api/apps/history", "history:read"),
         ("GET /api/apps/*/history", "history:read"),
         ("GET /api/apps/*/logs", "logs:read"),
+        ("GET /api/hub/logs", "logs:read"),
+        ("GET /api/hub/history", "history:read"),
         ("GET /api/catalog", "catalog:read"),
         ("* /api/apps*", "apps:write"),
         ("GET /api/settings*", "settings:read"),
