@@ -19,7 +19,7 @@ import httpx
 
 from app.config import Settings
 from app.docker import Docker, DockerError
-from app.identity import access_token, sign_in_token
+from app.identity import access_token, event_token, sign_in_token
 from app.manifest import AppManifest
 from app.registry import RegistryError, remote_digest
 from app.store import InstalledApp, Store
@@ -910,6 +910,35 @@ class AppManager:
         if not secret:
             raise AppError(f"{app.manifest.name} doesn't take hub accounts yet. Update it.")
         return access_token(secret, app.id, user_id, username, role)
+
+    async def account_deleted(self, user_id: str, username: str) -> dict[str, str]:
+        """Tell every installed app that takes hub accounts that this account is gone, so it
+        signs the person out and removes what it keeps for them (``account-deleted`` event,
+        ``POST /api/auth/hub/account-deleted``). Returns {app id: what happened}."""
+        results: dict[str, str] = {}
+        for app in self.store.apps().values():
+            name = app.manifest.identity_env
+            secret = app.env.get(name) if name else None
+            if not secret or self.http is None:
+                continue
+            token = event_token(secret, app.id, "account-deleted", user_id, username)
+            url = f"http://{app.id}:{app.manifest.port}/api/auth/hub/account-deleted"
+            try:
+                resp = await self.http.post(url, json={"token": token}, timeout=15)
+                if resp.status_code == 404:
+                    results[app.id] = "doesn't take account events yet (update it)"
+                elif resp.status_code >= 400:
+                    results[app.id] = f"answered {resp.status_code}: {resp.text[:150]}"
+                else:
+                    results[app.id] = "done"
+            except httpx.HTTPError as exc:
+                results[app.id] = f"couldn't be reached ({exc.__class__.__name__})"
+            self.record(app.id, "account removed", f"{username}: {results[app.id]}")
+        return results
+
+    def tell_apps_account_deleted(self, user_id: str, username: str) -> None:
+        """``account_deleted`` in the background, so deleting an account doesn't wait on apps."""
+        self._spawn(self.account_deleted(user_id, username))
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

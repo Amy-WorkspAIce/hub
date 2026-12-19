@@ -197,3 +197,35 @@ def test_open_signs_members_in_with_their_account(client, docker, github):
     assert (
         client.get("/api/apps/tavern/credentials", headers=AUTH).json()["key"] == env["AMY_API_KEY"]
     )
+
+
+def test_deleting_an_account_tells_apps_that_take_hub_accounts(client, docker, github):
+    import base64
+    import json
+    import time
+
+    from tests.fakes import TAVERN_MANIFEST, FakeGitHub
+
+    setup_admin(client)
+    sam = client.post("/api/users", headers=H,
+                      json={"username": "sam", "password": "member pass", "role": "member"}).json()  # fmt: skip
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    github.manifests["Amy-WorkspAIce/tavern"] = {
+        **TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}  # fmt: skip
+    client.get("/api/catalog?refresh=true", headers=AUTH)
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    wait_job(client, "tavern")
+    assert client.delete(f"/api/users/{sam['id']}", headers=H).status_code == 204
+    deadline = time.time() + 5
+    while not github.account_events and time.time() < deadline:
+        time.sleep(0.02)
+    assert [host for host, _ in github.account_events] == ["tavern"]
+    payload = github.account_events[0][1].split(".")[0]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert claims["kind"] == "account-deleted" and claims["name"] == "sam"
+    assert claims["aud"] == "tavern" and claims["jti"]
+    events = client.get("/api/apps/history", headers=AUTH).json()["events"]
+    assert any(e["kind"] == "account removed" and e["app"] == "tavern" for e in events)
+    assert client.delete(f"/api/users/{sam['id']}", headers=H).status_code == 404

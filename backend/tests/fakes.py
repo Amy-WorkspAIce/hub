@@ -218,6 +218,7 @@ class FakeGitHub:
         self.restores: list[tuple[str, bytes, str | None]] = []
         self.exports: dict[str, bytes] = {}
         self.old_apps: set[str] = set()
+        self.account_events: list[tuple[str, str]] = []
         self.git = FakeGit("alex/amy-copy")
 
     def transport(self) -> httpx.MockTransport:
@@ -242,6 +243,9 @@ class FakeGitHub:
             auth = request.headers.get("Authorization")
             self.connector_calls.append((request.method, path.rsplit("/", 1)[1], body, auth))
             return httpx.Response(204 if request.method == "DELETE" else 200, json=body)
+        if path == "/api/auth/hub/account-deleted":
+            self.account_events.append((host, json.loads(request.content)["token"]))
+            return httpx.Response(200, json={"forgotten": True})
         if "/api/service-keys/hub/" in path and host != "api.github.com":
             body = json.loads(request.content) if request.content else None
             auth = request.headers.get("Authorization")

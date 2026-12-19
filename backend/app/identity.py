@@ -46,6 +46,14 @@ def access_token(secret: str, app_id: str, user_id: str, username: str, role: st
     return _sign(secret, claims)
 
 
+def event_token(secret: str, app_id: str, kind: str, user_id: str, username: str) -> str:
+    """An account event for an app (``account-deleted``): single use, 5 minutes."""
+    now = int(time.time())
+    claims = {"v": 1, "kind": kind, "aud": app_id, "sub": user_id, "name": username,
+              "iat": now, "exp": now + ACCESS_SECONDS, "jti": secrets.token_hex(12)}  # fmt: skip
+    return _sign(secret, claims)
+
+
 def _sign(secret: str, claims: dict) -> str:
     payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
     sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest()

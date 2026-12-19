@@ -149,6 +149,9 @@ async def edit_user(request: Request, user_id: str, body: UserEdit) -> dict:
 
 @users.delete("/{user_id}", status_code=204)
 async def delete_user(request: Request, user_id: str) -> None:
+    user = _accounts(request).get(user_id)
+    if user is None:
+        raise HTTPException(404, "No such user")
     try:
         _accounts(request).delete(user_id)
         request.app.state.appearance.forget(user_id)
@@ -156,3 +159,4 @@ async def delete_user(request: Request, user_id: str) -> None:
         raise HTTPException(404, "No such user") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    request.app.state.apps.tell_apps_account_deleted(user_id, user["username"])
