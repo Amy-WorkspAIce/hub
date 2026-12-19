@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Api, AppearanceChoices, InstalledApp, SuiteAppearance, ThemeChoice } from "../api";
-import { loadSuiteTheme } from "../suite/theme";
+import { loadSuiteTheme } from "@amy-workspaice/suite/theme";
 
 type Key = keyof ThemeChoice;
 const MODE_LABELS: Record<string, string> = { dark: "Dark", light: "Light", system: "Match system" };

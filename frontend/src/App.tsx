@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Api, AuthError, homeUrl, type HomePorts, type User } from "./api";
 import { Icon } from "./icons";
-import { useSuiteTheme } from "./suite/theme";
+import { DialogHost } from "@amy-workspaice/suite/dialog";
+import { useSuiteTheme } from "@amy-workspaice/suite/theme";
 import { AccountView } from "./views/AccountView";
 import { AppsView } from "./views/AppsView";
 import { ServiceAccountsView } from "./views/ServiceAccountsView";
@@ -10,10 +11,18 @@ import { UsersView } from "./views/UsersView";
 
 type View = "apps" | "users" | "service-accounts" | "settings" | "account";
 
+const PATHS: Record<View, string> = { apps: "/", users: "/users", "service-accounts": "/service-accounts", settings: "/settings", account: "/account" };
+
+/** The page for an address: one URL per page (AMY-157), so refresh, back/forward and links work. */
+function viewAt(pathname: string): View {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  return (Object.keys(PATHS) as View[]).find((v) => PATHS[v] === path) ?? "apps";
+}
+
 export function App() {
   const api = useMemo(() => new Api(), []);
   const [auth, setAuth] = useState<{ setupRequired: boolean; user: User | null; home?: HomePorts | null } | null>(null);
-  const [view, setView] = useState<View>(() => (window.location.pathname === "/account" ? "account" : "apps"));
+  const [view, setView] = useState<View>(() => viewAt(window.location.pathname));
   const [error, setError] = useState("");
   const [version, setVersion] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -30,6 +39,12 @@ export function App() {
       setAuth({ setupRequired: false, user: null });
     }
   }, [api]);
+
+  useEffect(() => {
+    const back = () => setView(viewAt(window.location.pathname));
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
 
   useEffect(() => {
     void loadAuth();
@@ -64,7 +79,7 @@ export function App() {
   if (!user) return <LoginForm api={api} home={auth?.home ?? null} onDone={(u) => setAuth({ setupRequired: false, user: u, home: auth?.home ?? null })} />;
 
   const go = (v: View) => {
-    if (window.location.pathname !== "/") history.replaceState(null, "", "/");
+    if (window.location.pathname !== PATHS[v]) history.pushState(null, "", PATHS[v]);
     setView(v);
     setMenuOpen(false);
     setError("");
@@ -72,11 +87,13 @@ export function App() {
   const signOut = async () => {
     await api.logout().catch(() => undefined);
     setAuth({ setupRequired: false, user: null });
+    history.replaceState(null, "", "/");
     setView("apps");
   };
 
   return (
     <div className="shell">
+      <DialogHost />
       <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
         <div className="brand">
           <Logo />

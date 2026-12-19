@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { homeUrl, type Api, type Invite, type SignupSettings, type SignupMode, type User } from "../api";
 import { Icon } from "../icons";
+import { confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
 type Props = { api: Api; me: User; onError: (e: unknown) => void };
 
@@ -58,8 +59,8 @@ export function UsersView({ api, me, onError }: Props) {
               <span className="row-actions">
                 <button
                   className="link small"
-                  onClick={() => {
-                    const pw = prompt(`New password for ${u.username} (8+ characters). They'll be signed out everywhere.`);
+                  onClick={async () => {
+                    const pw = await promptDialog({ title: `New password for ${u.username}`, text: "8 or more characters. They'll be signed out everywhere.", label: "Password", secret: true, ok: "Set password" });
                     if (pw) void act(() => api.updateUser(u.id, { password: pw }));
                   }}
                 >
@@ -68,8 +69,8 @@ export function UsersView({ api, me, onError }: Props) {
                 {u.id !== me.id && (
                   <button
                     className="link small danger"
-                    onClick={() => {
-                      if (confirm(`Remove ${u.username}? They won't be able to sign in.`)) void act(() => api.deleteUser(u.id));
+                    onClick={async () => {
+                      if (await confirmDialog({ title: `Remove ${u.username}?`, text: "They won't be able to sign in.", ok: "Remove", danger: true })) void act(() => api.deleteUser(u.id));
                     }}
                   >
                     <Icon name="trash" size={12} /> Remove

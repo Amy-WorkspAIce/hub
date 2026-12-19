@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Api, Grants, ScopeInfo, ServiceAccount, ServiceAccountRequest, ServiceAccountsResponse, ServiceApp } from "../api";
 import { Icon } from "../icons";
+import { confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
 type Props = { api: Api; onError: (e: unknown) => void };
 
@@ -149,8 +150,8 @@ export function ServiceAccountsView({ api, onError }: Props) {
               </button>
               <button
                 className="link small"
-                onClick={() => {
-                  if (confirm(`New key for ${a.name}? The current one stops working.`))
+                onClick={async () => {
+                  if (await confirmDialog({ title: `New key for ${a.name}?`, text: "The current one stops working.", ok: "Make a new key" }))
                     void act(async () => setShown({ name: a.name, key: (await api.rotateServiceAccount(a.id)).key }));
                 }}
               >
@@ -161,8 +162,8 @@ export function ServiceAccountsView({ api, onError }: Props) {
               </button>
               <button
                 className="link small danger"
-                onClick={() => {
-                  if (confirm(`Revoke ${a.name}? Its key stops working in every app.`)) void act(() => api.deleteServiceAccount(a.id));
+                onClick={async () => {
+                  if (await confirmDialog({ title: `Revoke ${a.name}?`, text: "Its key stops working in every app.", ok: "Revoke", danger: true })) void act(() => api.deleteServiceAccount(a.id));
                 }}
               >
                 <Icon name="trash" size={12} /> Revoke
@@ -390,6 +391,6 @@ async function copy(text: string) {
   if (navigator.clipboard && window.isSecureContext) {
     await navigator.clipboard.writeText(text);
   } else {
-    window.prompt("Select and copy the key:", text);
+    await promptDialog({ title: "The key", label: "Select and copy it", value: text, ok: "Done" });
   }
 }

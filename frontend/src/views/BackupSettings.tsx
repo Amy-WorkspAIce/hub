@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Api, BackupSet, BackupStatus } from "../api";
 import { GitHubCopy } from "./GitHubCopy";
+import { confirmDialog } from "@amy-workspaice/suite/dialog";
 
 function size(bytes: number | null | undefined): string {
   if (bytes == null) return "";
@@ -73,7 +74,7 @@ export function BackupSettings({ api, onError }: { api: Api; onError: (e: unknow
 
   async function restore(set: BackupSet, app: string) {
     const what = app === "hub" ? "the Admin Dashboard's settings, installed apps and accounts" : `${name(app)}'s data`;
-    if (!window.confirm(`Put back ${what} as it was on ${when(set.at)}?\n\nChanges since then are set aside (kept in its data folder as .restore-previous), not deleted.`)) return;
+    if (!(await confirmDialog({ title: `Put back ${what} as it was on ${when(set.at)}?`, text: "Changes since then are set aside (kept in its data folder as .restore-previous), not deleted.", ok: "Restore" }))) return;
     await act(async () => {
       const r = await api.restoreBackup(set.id, app);
       if (r.restart_hub) setMessage("The hub's data is ready: restart the hub's container (Unraid → Docker → hub → Restart) to finish.");
@@ -189,8 +190,8 @@ export function BackupSettings({ api, onError }: { api: Api; onError: (e: unknow
                   type="button"
                   className="link danger small"
                   disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(`Delete the backup from ${when(b.at)}? This can't be undone.`)) void act(() => api.deleteBackup(b.id));
+                  onClick={async () => {
+                    if (await confirmDialog({ title: `Delete the backup from ${when(b.at)}?`, text: "This can't be undone.", ok: "Delete", danger: true })) void act(() => api.deleteBackup(b.id));
                   }}
                 >
                   Delete this backup

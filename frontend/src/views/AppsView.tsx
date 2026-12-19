@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Api, AppEvent, AppsResponse, CatalogApp, CatalogResponse, Customization, InstalledApp, Job } from "../api";
 import { Icon } from "../icons";
+import { alertDialog, confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
 type Props = {
   api: Api;
@@ -93,11 +94,16 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
   }
 
   async function uninstall(app: InstalledApp) {
-    if (!confirm(`Uninstall ${app.name}? Its container is removed; its data is kept unless you choose to delete it next.`)) return;
-    const deleteData = confirm(`Also delete ${app.name}'s data (models, chats, settings)? This can't be undone.\n\nOK = delete data, Cancel = keep it`);
+    if (!(await confirmDialog({ title: `Uninstall ${app.name}?`, text: "Its container is removed; its data is kept unless you choose to delete it next.", ok: "Uninstall", danger: true }))) return;
+    const deleteData = await confirmDialog({
+      title: `Also delete ${app.name}'s data?`,
+      text: "Models, chats, settings and everything else it stored. This can't be undone. Cancel keeps the data.",
+      ok: "Delete its data",
+      danger: true,
+    });
     try {
       const { notes } = await api.uninstall(app.id, deleteData);
-      if (notes.length) alert(notes.join("\n\n"));
+      if (notes.length) await alertDialog({ title: `${app.name} was uninstalled`, text: notes.join("\n\n") });
       await Promise.all([loadApps(), loadCatalog()]);
     } catch (e) {
       onError(e);
@@ -423,7 +429,7 @@ function InstalledCard({
                   setCopied(true);
                   setTimeout(() => setCopied(false), 2000);
                 } else {
-                  window.prompt(`${app.name} API key (select and copy):`, key);
+                  await promptDialog({ title: `${app.name} API key`, label: "Select and copy it", value: key, ok: "Done" });
                 }
               } catch (e) {
                 onError(e);

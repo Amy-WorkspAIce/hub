@@ -74,7 +74,7 @@ docker run ... -v /path/to/my-ui:/my-ui:ro -e AMY_STATIC_DIR=/my-ui ghcr.io/amy-
 The hub can't set this for apps it installs yet. To follow the suite theme in your own page,
 read `GET <hub>/api/theme?app=<id>` (with `credentials: "include"`): `theme.mode` goes on
 `<html data-theme>` (no attribute for `system`), and `css` goes in a `<style>` after your own.
-`src/suite/theme.tsx` in any app does exactly this and can be copied.
+`@amy-workspaice/suite/theme` (the npm package in [amy-common](https://github.com/Amy-WorkspAIce/common)) does exactly this; apps install it from a tagged release.
 
 ## API
 
