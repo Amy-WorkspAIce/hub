@@ -1,8 +1,19 @@
 """Print a gateway Caddyfile like the hub makes, for CI to check with the real Caddy."""
 
+import sys
 from types import SimpleNamespace
 
 from app.gateway import Gateway
+
+
+def utf8_output() -> None:
+    """Print UTF-8 whatever the console's code page, so non-ASCII text can't crash (AMY-186)."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+utf8_output()
 
 apps = SimpleNamespace(hub_name="amy-hub", started_hooks=[])
 store = SimpleNamespace(
