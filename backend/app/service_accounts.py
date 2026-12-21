@@ -75,6 +75,13 @@ def _granted(app_id: str, grants: dict | None) -> list[str] | None:
     return list(scopes) if scopes is not None else None
 
 
+def grant_items(app_id: str, app: InstalledApp | None) -> dict | None:
+    """What a grant can name by key in this app (older Tasks manifests: projects)."""
+    if app is not None and app.manifest.grant_items is not None:
+        return app.manifest.grant_items.model_dump()
+    return {"key": "projects", "label": "Projects"} if app_id == "tasks" else None
+
+
 def key_hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
@@ -84,9 +91,10 @@ def new_key() -> str:
 
 
 class ServiceAccounts:
-    def __init__(self, store: Store, apps: AppManager):
+    def __init__(self, store: Store, apps: AppManager, people=None):
         self.store = store
         self.apps = apps
+        self.people = people
         self._recent: dict[str, list[float]] = {}
         apps.started_hooks.append(self.sync_app)
 
@@ -123,6 +131,7 @@ class ServiceAccounts:
                     "installed": app is not None,
                     "supported": bool(app and app.manifest.service_accounts),
                     "scopes": [s.model_dump() for s in app.manifest.scopes] if app else [],
+                    "items": grant_items(app_id, app),
                 }
             )
         return out
@@ -458,6 +467,7 @@ class ServiceAccounts:
             "name": account["name"],
             "key_hash": account["key_hash"],
             "grants": account["apps"].get(app_id) or {},
+            "sponsor": self.sponsor(account),
         }
         try:
             resp = await self.apps.http.put(
@@ -481,6 +491,13 @@ class ServiceAccounts:
         except ValueError:
             pass
         return {"ok": True, "error": None, "at": time.time(), "notes": info.get("notes") or []}
+
+    def sponsor(self, account: dict) -> str | None:
+        """The person the account works for (AMY-183): the admin who made or approved it,
+        if that was a person (not the API key)."""
+        by = account.get("created_by") or ""
+        found = self.people.find(by) if self.people is not None and by else None
+        return found["username"] if found else None
 
     async def _remove_from(self, app_id: str, account_id: str) -> None:
         if app_id == HUB:

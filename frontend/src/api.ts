@@ -136,7 +136,8 @@ export type Grants = Record<string, Record<string, unknown>>;
 /** Something a service account can be given in an app (its manifest's scopes, AMY-116). */
 export type ScopeInfo = { id: string; label: string; description: string; write: boolean };
 
-export type ServiceApp = { id: string; name: string; port: number | null; installed: boolean; supported: boolean; scopes?: ScopeInfo[] };
+export type ServiceApp = { id: string; name: string; port: number | null; installed: boolean; supported: boolean; scopes?: ScopeInfo[]; items?: GrantItems | null };
+export type GrantItems = { key: string; label: string };
 
 export type SyncState = { ok: boolean; error: string | null; at: number; notes?: string[] };
 

@@ -56,6 +56,7 @@ def test_admin_creates_rotates_and_revokes(hub, github, docker):
         "name": "Claude",
         "key_hash": sha(key),
         "grants": {"projects": ["AMY"], "role": "editor"},
+        "sponsor": None,
     }
     assert account["apps"][0]["sync"]["ok"] is True
 
@@ -216,3 +217,19 @@ def test_scopes(hub, github, docker):
     mine = hub.get("/api/service-accounts/me", headers=me).json()
     scopes = {a["id"]: a["scopes"] for a in mine["apps"]}
     assert scopes == {"hub": ["apps:write", "status:read"], "tasks": ["tasks:read"]}
+
+
+def test_a_person_who_makes_an_account_is_its_sponsor_amy_183(hub, github):
+    """Apps share what a bot makes with its sponsor, so the hub sends who that is: the admin
+    who made or approved the account (not the API key)."""
+    r = hub.post("/api/auth/setup", json={"api_key": "test-key", "username": "alex",
+                                          "password": "correct horse"})  # fmt: skip
+    assert r.status_code == 200, r.text
+    made = hub.post("/api/service-accounts", headers={"X-Amy-Hub": "1"}, json={
+        "name": "Storybook", "apps": {"tasks": {"projects": ["SBE"], "role": "editor"}},
+    })  # fmt: skip
+    assert made.status_code == 201, made.text
+    assert github.service_calls[-1][3]["sponsor"] == "alex"
+    apps = hub.get("/api/service-accounts").json()["apps"]
+    tasks = next(a for a in apps if a["id"] == "tasks")
+    assert tasks["items"] == {"key": "projects", "label": "Projects"}

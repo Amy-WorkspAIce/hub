@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Api, Grants, ScopeInfo, ServiceAccount, ServiceAccountRequest, ServiceAccountsResponse, ServiceApp } from "../api";
+import type { Api, GrantItems, Grants, ScopeInfo, ServiceAccount, ServiceAccountRequest, ServiceAccountsResponse, ServiceApp } from "../api";
 import { Icon } from "../icons";
 import { confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
@@ -263,7 +263,7 @@ function AccountForm({
                 />{" "}
                 {app.name}
               </label>
-              {grant && app.id === "tasks" && <TasksGrant grant={grant} onChange={(g) => setGrant(app.id, g)} />}
+              {grant && app.items && <ItemsGrant items={app.items} app={app.name} grant={grant} onChange={(g) => setGrant(app.id, g)} />}
               {grant && !!app.scopes?.length && <ScopeGrant scopes={app.scopes} grant={grant} onChange={(g) => setGrant(app.id, g)} />}
               {grant && !app.scopes?.length && app.supported && (
                 <span className="muted small">This version of {app.name} has no scopes yet: update it to choose what the account may do.</span>
@@ -337,20 +337,23 @@ function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: R
   );
 }
 
-/** Tasks takes {"projects": [keys], "role": "viewer" | "editor"}; left empty, access is set in Tasks. */
-function TasksGrant({ grant, onChange }: { grant: Record<string, unknown>; onChange: (g: Record<string, unknown>) => void }) {
-  const projects = Array.isArray(grant.projects) ? (grant.projects as string[]).join(", ") : "";
-  const [text, setText] = useState(projects);
+/**
+ * Items the grant names by key (Tasks projects, Docs spaces): {[items.key]: [KEYS], role}. The account may
+ * create a named item that doesn't exist yet; left empty, access is set in the app.
+ */
+function ItemsGrant({ items, app, grant, onChange }: { items: GrantItems; app: string; grant: Record<string, unknown>; onChange: (g: Record<string, unknown>) => void }) {
+  const named = Array.isArray(grant[items.key]) ? (grant[items.key] as string[]).join(", ") : "";
+  const [text, setText] = useState(named);
   const role = (grant.role as string) || "editor";
   const apply = (t: string, r: string) => {
     const keys = t.split(/[\s,]+/).map((k) => k.trim().toUpperCase()).filter(Boolean);
-    const rest = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== "projects" && k !== "role"));
-    onChange(keys.length ? { ...rest, projects: keys, role: r } : rest);
+    const rest = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== items.key && k !== "role"));
+    onChange(keys.length ? { ...rest, [items.key]: keys, role: r } : rest);
   };
   return (
     <span className="sa-grant">
       <input
-        placeholder="Projects, e.g. AMY (empty: choose in Tasks)"
+        placeholder={`${items.label}, e.g. AMY (empty: choose in ${app})`}
         value={text}
         onChange={(e) => {
           setText(e.target.value);
@@ -367,7 +370,8 @@ function TasksGrant({ grant, onChange }: { grant: Record<string, unknown>; onCha
 
 function grantsLine(g: Record<string, unknown>): string {
   const parts: string[] = [];
-  if (Array.isArray(g.projects) && g.projects.length) parts.push(`${(g.projects as string[]).join(", ")} (${g.role ?? "viewer"})`);
+  const named = Object.values(g).find((v): v is string[] => Array.isArray(v) && v !== g.scopes);
+  if (named?.length) parts.push(`${named.join(", ")} (${g.role ?? "viewer"})`);
   if (Array.isArray(g.scopes)) {
     const s = g.scopes as string[];
     parts.push(s.length === 0 ? "no scopes" : s.length <= 3 ? s.join(", ") : `${s.length} scopes`);

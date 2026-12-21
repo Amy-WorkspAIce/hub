@@ -84,6 +84,15 @@ class FeatureInfo(BaseModel):
     default: bool = True
 
 
+class GrantItems(BaseModel):
+    """Items a service account's grant can name by key in this app, like Tasks projects or
+    Docs spaces (AMY-182): ``{"key": "spaces", "label": "Spaces"}``. The grant then holds
+    ``{"<key>": [KEYS], "role": "viewer" | "editor"}``."""
+
+    key: str = Field(pattern=r"^[a-z_]{2,20}$")
+    label: str = Field(min_length=1, max_length=40)
+
+
 class ScopeInfo(BaseModel):
     """One thing a service account can be given in the app (AMY-116), e.g. ``tasks:read``."""
 
@@ -115,6 +124,7 @@ class AppManifest(BaseModel):
     identity_env: str | None = Field(default=None, pattern=ENV_NAME)
     service_accounts: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     scopes: list[ScopeInfo] = Field(default_factory=list, max_length=100)
+    grant_items: GrantItems | None = None
     files: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     home: HomeInfo | None = None
     acts_for_people: ActsForPeople | None = None

@@ -111,6 +111,14 @@ backups and service accounts is never grantable, in any app. Requests can ask fo
 request, trim what it asks for, and approve. `GET /api/service-accounts/me` lists the scopes
 each app gave the key.
 
+**Bots work for someone** (v0.22, AMY-182/183): the admin who makes or approves an account is
+its **sponsor**, and the hub sends that to each app. Apps share what the bot creates with its
+sponsor as editor (the install's owner if there is none), so nothing a bot makes is hidden
+from the person it works for. An app's manifest can say which items a grant names by key
+(`grant_items`: Tasks projects, Docs spaces), and the form shows a box for them per app; a bot
+may create a named item that doesn't exist yet only if its grant names it
+(`amy.py request --app docs:SBE:editor`).
+
 The **hub** is one of the apps an account can be given, with scopes of its own: status, logs
 (anything that looks like a key blanked out), history, the catalog and settings to read, and
 managing apps or appearance to change. Accounts from before scopes keep what they could do:

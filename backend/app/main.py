@@ -84,7 +84,9 @@ def create_app(
     app.state.accounts = Accounts(app.state.store)
     app.state.appearance = Appearance(app.state.store, settings.data_dir)
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
-    app.state.service_accounts = ServiceAccounts(app.state.store, app.state.apps)
+    app.state.service_accounts = ServiceAccounts(
+        app.state.store, app.state.apps, app.state.accounts
+    )
     app.state.signup = Signup(app.state.store)
     app.state.gateway = Gateway(settings, app.state.docker, app.state.store, app.state.apps)
     app.state.backups = Backups(settings, app.state.store, app.state.apps)
