@@ -111,6 +111,14 @@ backups and service accounts is never grantable, in any app. Requests can ask fo
 request, trim what it asks for, and approve. `GET /api/service-accounts/me` lists the scopes
 each app gave the key.
 
+**Every grant has real scopes, least privilege** (v0.23, AMY-129): an account may only do what
+its scopes list. Grants from before scopes were given real ones once, on start: what they could
+do before, minus admin scopes (`projects:admin`, `spaces:admin`); each change is in the hub's
+history (`GET /api/hub/history`, "service account scopes") and in a notice on Service accounts
+listing who lost which admin scope, until an admin dismisses it. A new grant without scopes
+gets its role's least privilege (viewer reads, editor reads and writes), never admin; *Read and
+write* leaves admin scopes out too, and they're listed apart, to tick on purpose.
+
 **Bots work for someone** (v0.22, AMY-182/183): the admin who makes or approves an account is
 its **sponsor**, and the hub sends that to each app. Apps share what the bot creates with its
 sponsor as editor (the install's owner if there is none), so nothing a bot makes is hidden

@@ -10,7 +10,13 @@ from tests.conftest import AUTH, wait_job
 TASKS = {
     "schema": 1, "id": "tasks", "name": "Tasks", "image": "ghcr.io/amy-workspaice/tasks",
     "port": 8530, "key_env": "AMY_API_KEY", "service_accounts": "/api/service-keys/hub",
+    "scopes": [
+        {"id": "tasks:read", "label": "Read tasks"},
+        {"id": "tasks:write", "label": "Change tasks", "write": True},
+        {"id": "projects:admin", "label": "Manage projects", "write": True},
+    ],
 }  # fmt: skip
+EDITOR = ["tasks:read", "tasks:write"]
 
 
 def sha(key: str) -> str:
@@ -55,7 +61,7 @@ def test_admin_creates_rotates_and_revokes(hub, github, docker):
     assert body == {
         "name": "Claude",
         "key_hash": sha(key),
-        "grants": {"projects": ["AMY"], "role": "editor"},
+        "grants": {"projects": ["AMY"], "role": "editor", "scopes": EDITOR},
         "sponsor": None,
     }
     assert account["apps"][0]["sync"]["ok"] is True
@@ -233,3 +239,58 @@ def test_a_person_who_makes_an_account_is_its_sponsor_amy_183(hub, github):
     apps = hub.get("/api/service-accounts").json()["apps"]
     tasks = next(a for a in apps if a["id"] == "tasks")
     assert tasks["items"] == {"key": "projects", "label": "Projects"}
+
+
+def test_amy_129_older_grants_get_least_privilege_scopes(hub, github):
+    store = hub.app.state.store
+
+    def add(data):
+        data.setdefault("accounts", {})
+        for aid, name, grants in [
+            ("old1", "Storybook", {"tasks": {"projects": ["SBE"], "role": "editor"}, "hub": {}}),
+            ("old2", "Reader", {"tasks": {"projects": ["AMY"], "role": "viewer"},
+                                "sheets": {}}),
+        ]:  # fmt: skip
+            data["accounts"][aid] = {
+                "id": aid, "name": name, "description": "", "apps": grants,
+                "key_hash": sha(aid + "x" * 40), "created_by": "api-key",
+                "created_at": time.time(), "source": "admin", "sync": {},
+            }  # fmt: skip
+
+    store.update("service-accounts.json", add)
+    assert hub.post("/api/service-accounts/old1/sync", headers=AUTH).status_code == 200
+    accounts = {a["id"]: a for a in store.read("service-accounts.json")["accounts"].values()}
+    assert accounts["old1"]["apps"]["tasks"]["scopes"] == EDITOR
+    assert accounts["old1"]["apps"]["hub"]["scopes"] == ["history:read", "logs:read", "status:read"]
+    assert accounts["old2"]["apps"]["tasks"]["scopes"] == ["tasks:read"]
+    assert "scopes" not in accounts["old2"]["apps"]["sheets"]
+    pushed = [c for c in github.service_calls if c[2] == "old1"][-1]
+    assert pushed[3]["grants"]["scopes"] == EDITOR
+
+    changes = hub.get("/api/service-accounts", headers=AUTH).json()["scope_changes"]
+    lost = {(c["name"], c["app"]): c["withheld"] for c in changes}
+    assert lost[("Storybook", "tasks")] == ["projects:admin"]
+    assert lost[("Reader", "tasks")] == [] and lost[("Storybook", "hub")] == []
+    events = hub.get("/api/hub/history", headers=AUTH).json()["events"]
+    detail = next(e["detail"] for e in events if "Storybook in Tasks" in e["detail"])
+    assert "tasks:read, tasks:write" in detail and "no longer: projects:admin" in detail
+
+    hub.app.state.service_accounts.scope_older_grants()
+    assert len(hub.get("/api/service-accounts", headers=AUTH).json()["scope_changes"]) == 3
+    r = hub.post("/api/service-accounts/scope-changes/dismiss", headers=AUTH)
+    assert r.status_code == 204
+    assert hub.get("/api/service-accounts", headers=AUTH).json()["scope_changes"] == []
+
+
+def test_amy_129_new_grants_never_get_admin_by_default(hub, github):
+    r = hub.post("/api/service-accounts", headers=AUTH, json={
+        "name": "Helper", "apps": {"tasks": {"projects": ["AMY"], "role": "editor"}}})  # fmt: skip
+    assert r.status_code == 201, r.text
+    assert github.service_calls[-1][3]["grants"]["scopes"] == EDITOR
+    listing = hub.get("/api/service-accounts", headers=AUTH).json()
+    tasks = next(a for a in listing["apps"] if a["id"] == "tasks")
+    assert {s["id"]: s["admin"] for s in tasks["scopes"]}["projects:admin"] is True
+    from app.service_accounts import _granted
+
+    assert _granted("tasks", {"projects": ["AMY"], "role": "editor"}) == []
+    assert _granted("hub", {}) == []

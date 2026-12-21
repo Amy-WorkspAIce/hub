@@ -28,6 +28,8 @@ export function ServiceAccountsView({ api, onError }: Props) {
 
   if (!data) return <div className="page"><p className="muted">Loading…</p></div>;
   const pending = data.requests.filter((r) => r.status === "pending");
+  const changed = data.scope_changes ?? [];
+  const lostAdmin = changed.filter((c) => c.withheld.length > 0);
   const decided = data.requests.filter((r) => r.status !== "pending");
 
   return (
@@ -38,6 +40,34 @@ export function ServiceAccountsView({ api, onError }: Props) {
         account's name and a hash of its key (never the key), so what it does there is credited to it. What it can touch inside an
         app (which projects, say) is set per app.
       </p>
+
+      {changed.length > 0 && (
+        <div className="card sa-notice" role="status">
+          <strong>
+            {new Set(changed.map((c) => c.account)).size} older account{new Set(changed.map((c) => c.account)).size === 1 ? " was" : "s were"} given
+            real scopes
+          </strong>
+          <p className="muted small">
+            They were set before scopes, which let them do everything their role allowed. Each now has what it could do before,
+            except admin rights.
+          </p>
+          {lostAdmin.length > 0 && (
+            <ul className="small">
+              {lostAdmin.map((c) => (
+                <li key={`${c.account}-${c.app}`}>
+                  <strong>{c.name}</strong> in {c.app_name} lost {c.withheld.map((s) => <code key={s}>{s}</code>)}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted small">If one of them needs an admin right back, edit the account and tick it.</p>
+          <div className="row-actions">
+            <button className="link small" onClick={() => void act(() => api.dismissScopeChanges())}>
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
 
       {shown && (
         <div className="card key-shown">
@@ -266,15 +296,7 @@ function AccountForm({
               {grant && app.items && <ItemsGrant items={app.items} app={app.name} grant={grant} onChange={(g) => setGrant(app.id, g)} />}
               {grant && !!app.scopes?.length && <ScopeGrant scopes={app.scopes} grant={grant} onChange={(g) => setGrant(app.id, g)} />}
               {grant && !app.scopes?.length && app.supported && (
-                <span className="muted small">This version of {app.name} has no scopes yet: update it to choose what the account may do.</span>
-              )}
-              {grant && app.id === "ai-platform" && !app.scopes?.length && (
-                <span className="sa-grant">
-                  <span className="muted small">Read-only: status, models, providers.</span>
-                  <label className="check small">
-                    <input type="checkbox" checked={!!grant.chats} onChange={(e) => setGrant(app.id, e.target.checked ? { chats: true } : {})} /> Also read chats and memory
-                  </label>
-                </span>
+                <span className="muted small">This version of {app.name} has no scopes yet, so an account may do nothing there: update it first.</span>
               )}
             </div>
           );
@@ -294,16 +316,24 @@ function AccountForm({
 }
 
 const reads = (scopes: ScopeInfo[]) => scopes.filter((s) => !s.write).map((s) => s.id);
+const manages = (s: ScopeInfo) => Boolean(s.admin) || s.id.endsWith(":admin");
 
-/** What the account may do in one app (AMY-116): presets, then a checklist of its scopes. Write scopes are marked as changes. */
+/**
+ * What the account may do in one app (AMY-116): presets, then a checklist of its scopes. Write scopes are marked as changes,
+ * and admin scopes stand apart: no preset includes them (AMY-129).
+ */
 function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: Record<string, unknown>; onChange: (g: Record<string, unknown>) => void }) {
   const chosen = new Set(Array.isArray(grant.scopes) ? (grant.scopes as string[]) : []);
-  const all = scopes.map((s) => s.id);
+  const all = scopes.filter((s) => !manages(s)).map((s) => s.id);
   const readIds = reads(scopes);
   const set = (ids: string[]) => onChange({ ...grant, scopes: ids });
   const same = (ids: string[]) => ids.length === chosen.size && ids.every((i) => chosen.has(i));
-  const preset = !Array.isArray(grant.scopes) ? "older" : same(readIds) ? "read" : same(all) ? "all" : "custom";
-  const group = (write: boolean) => scopes.filter((s) => s.write === write);
+  const preset = same(readIds) ? "read" : same(all) ? "all" : "custom";
+  const groups: [string, ScopeInfo[]][] = [
+    ["Read", scopes.filter((s) => !s.write)],
+    ["Changes", scopes.filter((s) => s.write && !manages(s))],
+    ["Admin", scopes.filter(manages)],
+  ];
   return (
     <div className="sa-scopes">
       <div className="sa-presets" role="radiogroup" aria-label="Presets">
@@ -314,15 +344,14 @@ function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: R
           <input type="radio" checked={preset === "all"} onChange={() => set(all)} /> Read and write
         </label>
         <label className="check small">
-          <input type="radio" checked={preset === "custom" || preset === "older"} onChange={() => set([...chosen])} /> Custom
+          <input type="radio" checked={preset === "custom"} onChange={() => set([...chosen])} /> Custom
         </label>
       </div>
-      {preset === "older" && <p className="muted small">Set before scopes: it keeps what it could do then until you pick.</p>}
-      {[false, true].map((write) => (
-        <div key={String(write)} className="sa-scope-group">
-          <span className="muted small">{write ? "Changes" : "Read"}</span>
-          {group(write).map((s) => (
-            <label key={s.id} className={`check small ${write ? "write" : ""}`} title={s.description}>
+      {groups.filter(([, list]) => list.length > 0).map(([title, list]) => (
+        <div key={title} className="sa-scope-group">
+          <span className="muted small">{title === "Admin" ? "Admin (only if it must manage the app)" : title}</span>
+          {list.map((s) => (
+            <label key={s.id} className={`check small ${s.write ? "write" : ""} ${manages(s) ? "admin" : ""}`} title={s.description}>
               <input
                 type="checkbox"
                 checked={chosen.has(s.id)}
@@ -375,7 +404,7 @@ function grantsLine(g: Record<string, unknown>): string {
   if (Array.isArray(g.scopes)) {
     const s = g.scopes as string[];
     parts.push(s.length === 0 ? "no scopes" : s.length <= 3 ? s.join(", ") : `${s.length} scopes`);
-  } else if (g.chats) parts.push("with chats");
+  }
   return parts.join(" · ");
 }
 

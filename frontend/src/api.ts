@@ -116,6 +116,7 @@ export class Api {
   clearExternalAi = () => this.request<HubSettings>("/api/settings/ai", { method: "DELETE" });
 
   serviceAccounts = () => this.request<ServiceAccountsResponse>("/api/service-accounts");
+  dismissScopeChanges = () => this.request<void>("/api/service-accounts/scope-changes/dismiss", { method: "POST" });
   createServiceAccount = (body: { name: string; description: string; apps: Grants }) =>
     this.request<{ key: string; account: ServiceAccount }>("/api/service-accounts", { method: "POST", body: JSON.stringify(body) });
   updateServiceAccount = (id: string, body: { description?: string; apps?: Grants }) =>
@@ -134,7 +135,7 @@ export class Api {
 export type Grants = Record<string, Record<string, unknown>>;
 
 /** Something a service account can be given in an app (its manifest's scopes, AMY-116). */
-export type ScopeInfo = { id: string; label: string; description: string; write: boolean };
+export type ScopeInfo = { id: string; label: string; description: string; write: boolean; admin?: boolean };
 
 export type ServiceApp = { id: string; name: string; port: number | null; installed: boolean; supported: boolean; scopes?: ScopeInfo[]; items?: GrantItems | null };
 export type GrantItems = { key: string; label: string };
@@ -168,7 +169,10 @@ export type ServiceAccountsResponse = {
   requests: ServiceAccountRequest[];
   apps: ServiceApp[];
   requests_enabled: boolean;
+  scope_changes: ScopeChange[];
 };
+
+export type ScopeChange = { at: number; account: string; name: string; app: string; app_name: string; given: string[]; withheld: string[] };
 
 export type Variant = { id: string; name: string; tag: string; description: string; gpu: boolean };
 export type Setting = { name: string; label: string; description: string; default: string; secret: boolean; required: boolean; variants: string[] };

@@ -53,7 +53,5 @@ OLD_HUB = ["history:read", "logs:read", "status:read"]
 
 
 def hub_scopes(grants: dict | None) -> list[str]:
-    grants = grants or {}
-    if "scopes" in grants:
-        return [s for s in grants.get("scopes") or [] if s in SCOPES.scopes]
-    return list(OLD_HUB)
+    """What an account may do in the hub: only the scopes its grant lists (AMY-129)."""
+    return [s for s in (grants or {}).get("scopes") or [] if s in SCOPES.scopes]

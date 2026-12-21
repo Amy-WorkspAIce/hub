@@ -100,6 +100,12 @@ class ScopeInfo(BaseModel):
     label: str = Field(max_length=80)
     description: str = Field(default="", max_length=300)
     write: bool = False
+    admin: bool = False
+
+    @property
+    def manages(self) -> bool:
+        """An admin scope (managing containers, sharing, settings): never given by default."""
+        return self.admin or self.id.endswith(":admin")
 
 
 class AppManifest(BaseModel):

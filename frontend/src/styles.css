@@ -210,6 +210,10 @@ textarea.code-input { width: 100%; font: var(--type-code); margin: var(--space-2
 .sa-scope-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 12px; }
 .sa-scope-group > .muted { grid-column: 1 / -1; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
 .sa-scopes label.write::after { content: "change"; margin-left: 6px; font-size: 10px; padding: 0 4px; border: 1px solid currentColor; opacity: .6; }
+.sa-scopes label.admin::after { content: "admin"; color: var(--danger, #e5484d); opacity: .9; }
+.sa-notice { border-left: 3px solid var(--warning, #f5a524); }
+.sa-notice ul { margin: 6px 0; padding-left: 18px; }
+.sa-notice code { margin-right: 4px; }
 .sa-scopes code { font-size: 11px; }
 
 .signup { display: flex; flex-direction: column; gap: var(--space-2); }

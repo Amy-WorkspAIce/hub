@@ -47,6 +47,12 @@ MAX_PENDING = 20
 REQUEST_DAYS = 14
 MAX_REQUESTS = 5
 REQUEST_WINDOW = 600
+ROLE_APPS = ("tasks", "docs")
+AI_OLD = {
+    False: ["status:read", "models:read", "providers:read", "connectors:read"],
+    True: ["status:read", "models:read", "providers:read", "connectors:read", "chats:read",
+           "memory:read"],
+}  # fmt: skip
 
 
 HUB = "hub"
@@ -65,14 +71,50 @@ class ServiceAccountError(ValueError):
         self.status = status
 
 
-def _granted(app_id: str, grants: dict | None) -> list[str] | None:
-    """The scopes an account has in an app (None: the app decides from older grants)."""
+def _granted(app_id: str, grants: dict | None) -> list[str]:
+    """The scopes an account has in an app: only what its grant lists (AMY-129)."""
     if app_id == HUB:
         from app.scopes import hub_scopes
 
         return hub_scopes(grants)
-    scopes = (grants or {}).get("scopes")
-    return list(scopes) if scopes is not None else None
+    return list((grants or {}).get("scopes") or [])
+
+
+def least_privilege(app_id: str, grants: dict, app: InstalledApp | None) -> list[str] | None:
+    """Scopes for a grant that names none (AMY-129): a viewer reads, an editor reads and
+    writes, and admin scopes are never included. None if the app's scopes aren't known."""
+    if app_id == HUB:
+        from app.scopes import OLD_HUB
+
+        return list(OLD_HUB)
+    if app is None or not app.manifest.scopes:
+        return None
+    scopes = app.manifest.scopes
+    if grants.get("role") == "editor":
+        return [s.id for s in scopes if not s.manages]
+    return [s.id for s in scopes if not s.write]
+
+
+def older_scopes(app_id: str, grants: dict, app: InstalledApp | None) -> tuple[list, list] | None:
+    """For a grant from before scopes: (the scopes it gets, the admin scopes it could use
+    before but no longer gets). It keeps what it could do, minus admin rights (AMY-129).
+    None if the app's scopes aren't known yet (it's migrated once the app is installed)."""
+    from app.scopes import OLD_HUB
+
+    if app_id == HUB:
+        return list(OLD_HUB), []
+    if app is None or not app.manifest.scopes:
+        return None
+    ids = [s.id for s in app.manifest.scopes]
+    admin = [s.id for s in app.manifest.scopes if s.manages]
+    if app_id == "ai-platform":
+        before = AI_OLD[bool(grants.get("chats"))]
+    elif app_id in ROLE_APPS and grants.get("role") == "editor":
+        before = ids
+    else:
+        before = [s.id for s in app.manifest.scopes if not s.write]
+    given = [s for s in before if s in ids and s not in admin]
+    return given, [s for s in before if s in admin]
 
 
 def grant_items(app_id: str, app: InstalledApp | None) -> dict | None:
@@ -130,7 +172,9 @@ class ServiceAccounts:
                     "port": app.host_port if app else None,
                     "installed": app is not None,
                     "supported": bool(app and app.manifest.service_accounts),
-                    "scopes": [s.model_dump() for s in app.manifest.scopes] if app else [],
+                    "scopes": [s.model_dump() | {"admin": s.manages} for s in app.manifest.scopes]
+                    if app
+                    else [],
                     "items": grant_items(app_id, app),
                 }
             )
@@ -168,6 +212,7 @@ class ServiceAccounts:
             "requests": [self._public_request(r) for r in requests],
             "apps": self._app_view([HUB, *self.supported_apps()]),
             "requests_enabled": self.requests_enabled(),
+            "scope_changes": self.scope_changes(),
         }
 
     def _account(self, account_id: str) -> dict:
@@ -211,6 +256,14 @@ class ServiceAccounts:
                 if not isinstance(g["scopes"], list) or len(g["scopes"]) > 100:
                     raise ServiceAccountError('Scopes are a list, like ["tasks:read"].')
                 g["scopes"] = sorted({str(s)[:60] for s in g["scopes"]})
+            else:
+                given = least_privilege(a, g, supported.get(a))
+                if given is None:
+                    raise ServiceAccountError(
+                        f"This version of {a} has no scopes, so an account may do nothing there: "
+                        "update it first."
+                    )
+                g["scopes"] = sorted(given)
             out[a] = g
         return out
 
@@ -513,8 +566,59 @@ class ServiceAccounts:
         except httpx.HTTPError as exc:
             log.warning("Couldn't remove service account %s from %s: %s", account_id, app_id, exc)
 
+    def scope_older_grants(self) -> "list[dict]":
+        """Once: give every grant from before scopes real ones (AMY-129), least privilege:
+        what it could do before, minus admin scopes. Each change goes in the hub's history
+        and in the notice on Service accounts. Returns the changes."""
+        installed = self.store.apps()
+        changes: list[dict] = []
+
+        def apply(data: dict) -> None:
+            for a in data.get("accounts", {}).values():
+                for app_id, grants in a["apps"].items():
+                    if grants is None or "scopes" in grants:
+                        continue
+                    found = older_scopes(app_id, grants, installed.get(app_id))
+                    if found is None:
+                        continue
+                    given, withheld = found
+                    grants["scopes"] = sorted(given)
+                    app = installed.get(app_id)
+                    changes.append({
+                        "at": time.time(), "account": a["id"], "name": a["name"], "app": app_id,
+                        "app_name": HUB_VIEW["name"] if app_id == HUB
+                        else (app.manifest.name if app else app_id),
+                        "given": sorted(given), "withheld": withheld,
+                    })  # fmt: skip
+            if changes:
+                data.setdefault("scope_changes", []).extend(changes)
+
+        self.store.update(FILE, apply)
+        for c in changes:
+            lost = f"; no longer: {', '.join(c['withheld'])}" if c["withheld"] else ""
+            self.apps.record(
+                HUB,
+                "service account scopes",
+                f"{c['name']} in {c['app_name']} was given real scopes (AMY-129): "
+                f"{', '.join(c['given']) or 'nothing'}{lost}",
+            )
+        return changes
+
+    def scope_changes(self) -> "list[dict]":
+        """Grants given real scopes (AMY-129) that the admin hasn't dismissed yet."""
+        data = self._data()
+        seen = data.get("scope_changes_seen") or 0
+        return [c for c in data.get("scope_changes", []) if c["at"] > seen]
+
+    def dismiss_scope_changes(self) -> None:
+        def apply(data: dict) -> None:
+            data["scope_changes_seen"] = time.time()
+
+        self.store.update(FILE, apply)
+
     async def sync(self, account_id: str, only: str | None = None) -> dict:
         """Push the account to its apps (or just ``only``) and record how that went."""
+        self.scope_older_grants()
         account = self._account(account_id)
         results = {}
         for app_id in account["apps"]:

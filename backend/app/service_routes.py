@@ -9,7 +9,7 @@ Bots (no hub sign-in): ``POST /api/service-account-requests`` (when turned on) a
 /api/service-accounts/me`` with their key as the bearer token.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
@@ -60,6 +60,13 @@ def _fail(exc: ServiceAccountError) -> HTTPException:
 @admin.get("/service-accounts")
 async def list_accounts(request: Request) -> dict:
     return _sa(request).list()
+
+
+@admin.post("/service-accounts/scope-changes/dismiss", status_code=204)
+async def dismiss_scope_changes(request: Request) -> Response:
+    """Hide the notice about older grants given real scopes (AMY-129)."""
+    _sa(request).dismiss_scope_changes()
+    return Response(status_code=204)
 
 
 @admin.post("/service-accounts", status_code=201)

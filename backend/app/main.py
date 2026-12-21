@@ -87,6 +87,7 @@ def create_app(
     app.state.service_accounts = ServiceAccounts(
         app.state.store, app.state.apps, app.state.accounts
     )
+    app.state.service_accounts.scope_older_grants()
     app.state.signup = Signup(app.state.store)
     app.state.gateway = Gateway(settings, app.state.docker, app.state.store, app.state.apps)
     app.state.backups = Backups(settings, app.state.store, app.state.apps)
