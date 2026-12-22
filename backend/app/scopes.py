@@ -66,7 +66,7 @@ def preset_scopes(preset: str, declared: list[tuple[str, bool, bool]]) -> list[s
 
 
 def hub_declared() -> list[tuple[str, bool, bool]]:
-    return [(s.id, s.write, s.admin) for s in SCOPES.scopes.values()]
+    return [(s.id, s.write, s.id.endswith(":admin")) for s in SCOPES.scopes.values()]
 
 
 def hub_scopes(grants: dict | None) -> list[str]:
