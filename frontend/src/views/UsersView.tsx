@@ -1,22 +1,85 @@
 import { useCallback, useEffect, useState } from "react";
-import { homeUrl, type Api, type Invite, type SignupSettings, type SignupMode, type User } from "../api";
+import { homeUrl, type AccountApp, type Api, type AuditEvent, type Invite, type Role, type SignupSettings, type SignupMode, type User } from "../api";
 import { Icon } from "@amy-workspaice/suite/icons";
 import { confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
 type Props = { api: Api; me: User; onError: (e: unknown) => void };
 
-/** Admins manage who can sign in: add people, change roles, reset passwords, remove. */
+/** A person's role in one app: its override, else the suite role (AMY-156). */
+export const roleIn = (role: Role, appRoles: Record<string, Role> | undefined, app: string): Role => appRoles?.[app] ?? role;
+
+/**
+ * "Admin in…": a checkbox per app that signs people in with their hub account. Ticked means admin there. For a suite admin they
+ * start ticked, and unticking one makes them a member in that app.
+ */
+export function AppRolePicker({ apps, role, appRoles, onChange, label = "Admin in" }: { apps: AccountApp[]; role: Role; appRoles: Record<string, Role>; onChange: (next: Record<string, Role>) => void; label?: string }) {
+  if (!apps.length) return null;
+  return (
+    <span className="app-roles" role="group" aria-label={label}>
+      <span className="muted small">{label}</span>
+      {apps.map((a) => (
+        <label key={a.id} className="check small">
+          <input
+            type="checkbox"
+            checked={roleIn(role, appRoles, a.id) === "admin"}
+            onChange={(e) => {
+              const next = { ...appRoles, [a.id]: (e.target.checked ? "admin" : "member") as Role };
+              if (next[a.id] === role) delete next[a.id];
+              onChange(next);
+            }}
+          />{" "}
+          {a.name}
+        </label>
+      ))}
+    </span>
+  );
+}
+
+function when(at: number) {
+  return new Date(at * 1000).toLocaleString();
+}
+
+/** Who changed this account, and how. */
+export function AuditList({ events, withName }: { events: AuditEvent[] | null; withName?: boolean }) {
+  if (!events) return <p className="muted small">Loading…</p>;
+  if (!events.length) return <p className="muted small">No changes recorded yet.</p>;
+  return (
+    <ul className="facts small audit">
+      {events.map((e, i) => (
+        <li key={i}>
+          {withName && <strong>{e.name}: </strong>}
+          {e.detail} <span className="muted">· {e.by} · {when(e.at)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Admins manage who can sign in: add people, change roles (suite-wide and per app), reset passwords, remove. */
 export function UsersView({ api, me, onError }: Props) {
   const [users, setUsers] = useState<User[] | null>(null);
+  const [apps, setApps] = useState<AccountApp[]>([]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState("member");
+  const [role, setRole] = useState<Role>("member");
+  const [newAppRoles, setNewAppRoles] = useState<Record<string, Role>>({});
   const [formError, setFormError] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const [history, setHistory] = useState<AuditEvent[] | null>(null);
+  const [changes, setChanges] = useState<AuditEvent[] | null>(null);
 
   const load = useCallback(() => {
     api.users().then(setUsers).catch(onError);
+    api.accountChanges().then((r) => setChanges(r.events)).catch(onError);
   }, [api, onError]);
   useEffect(() => load(), [load]);
+  useEffect(() => {
+    api.userApps().then((r) => setApps(r.apps)).catch(onError);
+  }, [api, onError]);
+  useEffect(() => {
+    setHistory(null);
+    if (open) api.userHistory(open).then((r) => setHistory(r.events)).catch(onError);
+  }, [api, onError, open, users]);
 
   async function act(fn: () => Promise<unknown>) {
     try {
@@ -31,8 +94,9 @@ export function UsersView({ api, me, onError }: Props) {
     <div className="page">
       <h1>Users</h1>
       <p className="muted small">
-        <strong>Admins</strong> install and manage apps, settings and users. <strong>Members</strong> can see the installed apps and
-        open them.
+        <strong>Admins</strong> install and manage apps, settings and users here, and are admins in every app unless you untick one.{" "}
+        <strong>Members</strong> can see the installed apps and open them. To let a member manage one app's settings without the
+        Admin Dashboard, tick it under <strong>Admin in</strong>.
       </p>
       <p className="muted small">
         Apps with accounts sign each person in as themselves, and they see what's shared with them there.
@@ -56,7 +120,16 @@ export function UsersView({ api, me, onError }: Props) {
                 <option value="admin">Admin</option>
                 <option value="member">Member</option>
               </select>
+              <AppRolePicker
+                apps={apps}
+                role={u.role}
+                appRoles={u.app_roles ?? {}}
+                onChange={(next) => void act(() => api.updateUser(u.id, { app_roles: next }))}
+              />
               <span className="row-actions">
+                <button className="link small" aria-expanded={open === u.id} onClick={() => setOpen(open === u.id ? null : u.id)}>
+                  History
+                </button>
                 <button
                   className="link small"
                   onClick={async () => {
@@ -77,12 +150,17 @@ export function UsersView({ api, me, onError }: Props) {
                   </button>
                 )}
               </span>
+              {open === u.id && (
+                <div className="full user-history">
+                  <AuditList events={history} />
+                </div>
+              )}
             </div>
           ))
         )}
       </section>
 
-      <SignupSection api={api} onError={onError} />
+      <SignupSection api={api} apps={apps} onError={onError} />
 
       <h2>Add a person</h2>
       <form
@@ -91,10 +169,11 @@ export function UsersView({ api, me, onError }: Props) {
           e.preventDefault();
           setFormError("");
           try {
-            await api.createUser(username.trim(), password, role);
+            await api.createUser(username.trim(), password, role, newAppRoles);
             setUsername("");
             setPassword("");
             setRole("member");
+            setNewAppRoles({});
             load();
           } catch (err) {
             setFormError(err instanceof Error ? err.message : String(err));
@@ -103,16 +182,23 @@ export function UsersView({ api, me, onError }: Props) {
       >
         <input autoComplete="off" placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
         <input type="password" autoComplete="new-password" placeholder="Starting password (8+ characters)" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <select value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role">
+        <select value={role} onChange={(e) => { setRole(e.target.value as Role); setNewAppRoles({}); }} aria-label="Role">
           <option value="member">Member</option>
           <option value="admin">Admin</option>
         </select>
+        <AppRolePicker apps={apps} role={role} appRoles={newAppRoles} onChange={setNewAppRoles} />
         <button className="secondary" disabled={!username.trim() || password.length < 8}>
           Add
         </button>
         {formError && <p className="error small full">{formError}</p>}
         <p className="muted small full">Share the starting password with them; they can change it under their account.</p>
       </form>
+
+      <h2>Recent changes</h2>
+      <section className="card">
+        <p className="muted small">Roles, per-app roles, passwords reset, people and service accounts added or removed, and who did it.</p>
+        <AuditList events={changes} withName />
+      </section>
     </div>
   );
 }
@@ -124,9 +210,10 @@ const MODES: { id: SignupMode; label: string; help: string }[] = [
 ];
 
 /** Who can make an account in Home (ADR-0017), and invite links. */
-function SignupSection({ api, onError }: { api: Api; onError: (e: unknown) => void }) {
+function SignupSection({ api, apps, onError }: { api: Api; apps: AccountApp[]; onError: (e: unknown) => void }) {
   const [data, setData] = useState<SignupSettings | null>(null);
-  const [role, setRole] = useState("member");
+  const [role, setRole] = useState<Role>("member");
+  const [inviteRoles, setInviteRoles] = useState<Record<string, Role>>({});
   const [days, setDays] = useState(7);
   const [note, setNote] = useState("");
   const [made, setMade] = useState<{ link: string; invite: Invite } | null>(null);
@@ -176,11 +263,12 @@ function SignupSection({ api, onError }: { api: Api; onError: (e: unknown) => vo
             onSubmit={async (e) => {
               e.preventDefault();
               try {
-                const r = await api.createInvite(role, days, note);
+                const r = await api.createInvite(role, days, note, inviteRoles);
                 const base = r.home ? homeUrl(r.home) : "<Home's address>";
                 setMade({ link: `${base}/signup?invite=${encodeURIComponent(r.code)}`, invite: r.invite });
                 setCopied(false);
                 setNote("");
+                setInviteRoles({});
                 load();
               } catch (err) {
                 onError(err);
@@ -188,10 +276,11 @@ function SignupSection({ api, onError }: { api: Api; onError: (e: unknown) => vo
             }}
           >
             <input placeholder="Who it's for (optional)" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} />
-            <select value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role">
+            <select value={role} onChange={(e) => { setRole(e.target.value as Role); setInviteRoles({}); }} aria-label="Role">
               <option value="member">Member</option>
               <option value="admin">Admin</option>
             </select>
+            <AppRolePicker apps={apps} role={role} appRoles={inviteRoles} onChange={setInviteRoles} />
             <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Expires">
               {[1, 3, 7, 14, 30].map((d) => (
                 <option key={d} value={d}>
@@ -227,7 +316,11 @@ function SignupSection({ api, onError }: { api: Api; onError: (e: unknown) => vo
               <div key={i.id} className="user-row">
                 <span className="user-name">
                   {i.note || <span className="muted">No note</span>}
-                  <span className="muted small"> · {i.role === "admin" ? "Admin" : "Member"}</span>
+                  <span className="muted small">
+                    {" "}
+                    · {i.role === "admin" ? "Admin" : "Member"}
+                    {Object.entries(i.app_roles ?? {}).map(([app, r]) => ` · ${r === "admin" ? "admin" : "member"} in ${apps.find((a) => a.id === app)?.name ?? app}`)}
+                  </span>
                 </span>
                 <span className={`tag ${i.status === "open" ? "" : "muted"}`}>
                   {i.status === "used"

@@ -362,7 +362,9 @@ async def sign_in(request: Request, app_id: str, user: User = Depends(current_us
             raise HTTPException(
                 400, "The API key isn't an account: sign in to the hub to open apps."
             )
-        return manager.sign_in(app_id, user.id, user.username, user.role)
+        record = request.app.state.accounts.get(user.id)
+        role = request.app.state.accounts.role_in(record, app_id) if record else user.role
+        return manager.sign_in(app_id, user.id, user.username, role)
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Api, GrantItems, Grants, ScopeInfo, ServiceAccount, ServiceAccountRequest, ServiceAccountsResponse, ServiceApp } from "../api";
+import type { Api, AuditEvent, GrantItems, Grants, ScopeInfo, ServiceAccount, ServiceAccountRequest, ServiceAccountsResponse, ServiceApp } from "../api";
+import { AuditList } from "./UsersView";
 import { Icon } from "@amy-workspaice/suite/icons";
 import { confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
@@ -11,11 +12,17 @@ export function ServiceAccountsView({ api, onError }: Props) {
   const [editing, setEditing] = useState<ServiceAccount | "new" | null>(null);
   const [reviewing, setReviewing] = useState<ServiceAccountRequest | null>(null);
   const [shown, setShown] = useState<{ name: string; key: string } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [history, setHistory] = useState<AuditEvent[] | null>(null);
 
   const load = useCallback(() => {
     api.serviceAccounts().then(setData).catch(onError);
   }, [api, onError]);
   useEffect(() => load(), [load]);
+  useEffect(() => {
+    setHistory(null);
+    if (open) api.serviceAccountHistory(open).then((r) => setHistory(r.events)).catch(onError);
+  }, [api, onError, open, data]);
 
   async function act(fn: () => Promise<unknown>) {
     try {
@@ -173,8 +180,12 @@ export function ServiceAccountsView({ api, onError }: Props) {
               <div className="muted small">
                 {a.source === "request" ? "Requested, approved" : "Made"} by {a.created_by} · {new Date(a.created_at * 1000).toLocaleDateString()}
               </div>
+              {open === a.id && <AuditList events={history} />}
             </div>
             <span className="row-actions">
+              <button className="link small" aria-expanded={open === a.id} onClick={() => setOpen(open === a.id ? null : a.id)}>
+                History
+              </button>
               <button className="link small" onClick={() => setEditing(a)}>
                 Edit
               </button>
@@ -280,6 +291,25 @@ function AccountForm({
       <strong>{approving ? `Approve ${account?.name}: what it may use` : account ? `Edit ${account.name}` : "New service account"}</strong>
       {!account && <input autoFocus placeholder="Name, e.g. Claude or CI" value={name} onChange={(e) => setName(e.target.value)} />}
       <input placeholder="What it's for (optional)" value={description} onChange={(e) => setDescription(e.target.value)} />
+      <div className="row-actions">
+        <button
+          type="button"
+          className="link small"
+          onClick={async () => {
+            if (
+              await confirmDialog({
+                title: "Admin in every app?",
+                text: "It can change everything in each app, and install, update, start and stop apps in the Admin Dashboard. It still can't manage people, keys, backups or service accounts. Apps installed later aren't included: add them on purpose.",
+                ok: "Make it admin everywhere",
+                danger: true,
+              })
+            )
+              setPicked((p) => Object.fromEntries(apps.filter((a) => a.scopes?.length).map((a) => [a.id, { ...(p[a.id] ?? {}), preset: "admin", scopes: a.scopes!.map((s) => s.id) }])));
+          }}
+        >
+          Admin in every app…
+        </button>
+      </div>
       <div className="sa-app-picks">
         {apps.map((app) => {
           const grant = picked[app.id];
@@ -289,7 +319,7 @@ function AccountForm({
                 <input
                   type="checkbox"
                   checked={!!grant}
-                  onChange={(e) => setGrant(app.id, e.target.checked ? (app.scopes?.length ? { scopes: reads(app.scopes) } : {}) : null)}
+                  onChange={(e) => setGrant(app.id, e.target.checked ? (app.scopes?.length ? { preset: "read", scopes: reads(app.scopes) } : {}) : null)}
                 />{" "}
                 {app.name}
               </label>
@@ -318,17 +348,29 @@ function AccountForm({
 const reads = (scopes: ScopeInfo[]) => scopes.filter((s) => !s.write).map((s) => s.id);
 const manages = (s: ScopeInfo) => Boolean(s.admin) || s.id.endsWith(":admin");
 
+const PRESETS: { id: string; label: string }[] = [
+  { id: "read", label: "Read everything" },
+  { id: "write", label: "Read and write" },
+  { id: "admin", label: "Admin" },
+];
+
+function presetIds(preset: string, scopes: ScopeInfo[]): string[] {
+  if (preset === "read") return reads(scopes);
+  if (preset === "write") return scopes.filter((s) => !manages(s)).map((s) => s.id);
+  return scopes.map((s) => s.id);
+}
+
 /**
- * What the account may do in one app (AMY-116): presets, then a checklist of its scopes. Write scopes are marked as changes,
- * and admin scopes stand apart: no preset includes them (AMY-129).
+ * What the account may do in one app (AMY-116, AMY-156): a preset, or a checklist of its scopes. Presets follow app updates
+ * (Admin gets scopes a newer version adds); Custom stays exactly as ticked. Only Admin includes admin scopes (AMY-129).
  */
 function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: Record<string, unknown>; onChange: (g: Record<string, unknown>) => void }) {
   const chosen = new Set(Array.isArray(grant.scopes) ? (grant.scopes as string[]) : []);
-  const all = scopes.filter((s) => !manages(s)).map((s) => s.id);
-  const readIds = reads(scopes);
-  const set = (ids: string[]) => onChange({ ...grant, scopes: ids });
-  const same = (ids: string[]) => ids.length === chosen.size && ids.every((i) => chosen.has(i));
-  const preset = same(readIds) ? "read" : same(all) ? "all" : "custom";
+  const preset = typeof grant.preset === "string" ? grant.preset : "custom";
+  const custom = (ids: string[]) => {
+    const rest = Object.fromEntries(Object.entries(grant).filter(([k]) => k !== "preset"));
+    onChange({ ...rest, scopes: ids });
+  };
   const groups: [string, ScopeInfo[]][] = [
     ["Read", scopes.filter((s) => !s.write)],
     ["Changes", scopes.filter((s) => s.write && !manages(s))],
@@ -337,16 +379,22 @@ function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: R
   return (
     <div className="sa-scopes">
       <div className="sa-presets" role="radiogroup" aria-label="Presets">
+        {PRESETS.map((p) => (
+          <label key={p.id} className="check small">
+            <input type="radio" checked={preset === p.id} onChange={() => onChange({ ...grant, preset: p.id, scopes: presetIds(p.id, scopes) })} /> {p.label}
+          </label>
+        ))}
         <label className="check small">
-          <input type="radio" checked={preset === "read"} onChange={() => set(readIds)} /> Read everything
-        </label>
-        <label className="check small">
-          <input type="radio" checked={preset === "all"} onChange={() => set(all)} /> Read and write
-        </label>
-        <label className="check small">
-          <input type="radio" checked={preset === "custom"} onChange={() => set([...chosen])} /> Custom
+          <input type="radio" checked={preset === "custom"} onChange={() => custom([...chosen])} /> Custom
         </label>
       </div>
+      <span className="muted small">
+        {preset === "admin"
+          ? "Everything this app offers, including managing it, and anything a later version adds."
+          : preset === "custom"
+            ? "Exactly what's ticked, even after the app is updated."
+            : "Follows app updates: a later version's new scopes of this kind are included."}
+      </span>
       {groups.filter(([, list]) => list.length > 0).map(([title, list]) => (
         <div key={title} className="sa-scope-group">
           <span className="muted small">{title === "Admin" ? "Admin (only if it must manage the app)" : title}</span>
@@ -355,7 +403,7 @@ function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: R
               <input
                 type="checkbox"
                 checked={chosen.has(s.id)}
-                onChange={(e) => set(e.target.checked ? [...chosen, s.id] : [...chosen].filter((x) => x !== s.id))}
+                onChange={(e) => custom(e.target.checked ? [...chosen, s.id] : [...chosen].filter((x) => x !== s.id))}
               />{" "}
               {s.label} <code className="muted">{s.id}</code>
             </label>
@@ -401,7 +449,9 @@ function grantsLine(g: Record<string, unknown>): string {
   const parts: string[] = [];
   const named = Object.values(g).find((v): v is string[] => Array.isArray(v) && v !== g.scopes);
   if (named?.length) parts.push(`${named.join(", ")} (${g.role ?? "viewer"})`);
-  if (Array.isArray(g.scopes)) {
+  const preset = PRESETS.find((p) => p.id === g.preset);
+  if (preset) parts.push(preset.label);
+  else if (Array.isArray(g.scopes)) {
     const s = g.scopes as string[];
     parts.push(s.length === 0 ? "no scopes" : s.length <= 3 ? s.join(", ") : `${s.length} scopes`);
   }

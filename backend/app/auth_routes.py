@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.auth import COOKIE, User, current_user, require_admin, set_session_cookie
+from app.auth import COOKIE, ROLES, User, current_user, require_admin, set_session_cookie
 
 public = APIRouter(prefix="/api/auth")
 users = APIRouter(prefix="/api/users", dependencies=[Depends(require_admin)])
@@ -14,6 +14,24 @@ users = APIRouter(prefix="/api/users", dependencies=[Depends(require_admin)])
 
 def _accounts(request: Request):
     return request.app.state.accounts
+
+
+def account_apps(request: Request) -> list[dict]:
+    """Installed apps that sign people in with their hub account: where a per-app role means
+    something (Home is the suite itself, so it follows the suite role)."""
+    manager = request.app.state.apps
+    out = []
+    for a in request.app.state.store.apps().values():
+        if a.manifest.home or not manager.uses_identity(a.id):
+            continue
+        out.append({"id": a.id, "name": a.manifest.name})
+    return sorted(out, key=lambda x: x["name"].lower())
+
+
+def admin_in(request: Request, record: dict) -> list[dict]:
+    """The apps this person can administer."""
+    roles = request.app.state.accounts.role_in
+    return [a for a in account_apps(request) if roles(record, a["id"]) == "admin"]
 
 
 def _client(request: Request) -> str:
@@ -27,9 +45,10 @@ async def auth_status(request: Request) -> dict:
     token = request.cookies.get(COOKIE)
     user = accounts.session_user(token) if token else None
     home = request.app.state.apps.home()
+    record = accounts.get(user.id) if user else None
     return {
         "setup_required": not accounts.any(),
-        "user": user.public() if user else None,
+        "user": user.public() | {"admin_in": admin_in(request, record)} if record else None,
         "home": {"port": home.host_port, "https_port": home.https_host_port} if home else None,
     }
 
@@ -123,42 +142,106 @@ async def change_password(
     return {"ok": True}
 
 
+def _audit(request: Request):
+    return request.app.state.audit
+
+
+def _role_line(request: Request, record: dict) -> str:
+    names = {a["id"]: a["name"] for a in account_apps(request)}
+    over = record.get("app_roles") or {}
+    parts = [f"{names.get(k, k)}: {v}" for k, v in sorted(over.items())]
+    return f"{record['role']} in the suite" + (f" ({', '.join(parts)})" if parts else "")
+
+
+def known_apps(request: Request, app_roles: dict | None) -> None:
+    if app_roles is None:
+        return
+    known = {a["id"] for a in account_apps(request)}
+    unknown = [a for a in app_roles if a not in known]
+    if unknown:
+        raise HTTPException(400, f"These apps don't take hub accounts: {', '.join(unknown)}")
+
+
 @users.get("")
 async def list_users(request: Request) -> list[dict]:
     return _accounts(request).list()
+
+
+@users.get("/apps")
+async def user_apps(request: Request) -> dict:
+    """The apps a person can have a role in (they sign in with their hub account)."""
+    return {"apps": account_apps(request), "roles": list(ROLES)}
+
+
+@users.get("/changes")
+async def user_changes(request: Request, limit: int = 50) -> dict:
+    """Recent changes to people and service accounts: who changed what, when."""
+    return {"events": _audit(request).events(limit=limit)}
+
+
+@users.get("/{user_id}/history")
+async def user_history(request: Request, user_id: str, limit: int = 50) -> dict:
+    if _accounts(request).get(user_id) is None:
+        raise HTTPException(404, "No such user")
+    return {"events": _audit(request).events(user_id, limit)}
 
 
 class NewUser(BaseModel):
     username: str = Field(min_length=1, max_length=32)
     password: str = Field(min_length=1, max_length=200)
     role: str = "member"
+    app_roles: dict[str, str] | None = None
 
 
 @users.post("", status_code=201)
-async def create_user(request: Request, body: NewUser) -> dict:
+async def create_user(
+    request: Request, body: NewUser, actor: User = Depends(require_admin)
+) -> dict:
+    known_apps(request, body.app_roles)
     try:
-        return _accounts(request).create(body.username, body.password, body.role)
+        made = _accounts(request).create(body.username, body.password, body.role, body.app_roles)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _audit(request).record(
+        actor.username, made["id"], made["username"], "added", _role_line(request, made)
+    )
+    return made
 
 
 class UserEdit(BaseModel):
     role: str | None = None
     password: str | None = Field(default=None, max_length=200)
+    app_roles: dict[str, str] | None = None
 
 
 @users.patch("/{user_id}")
-async def edit_user(request: Request, user_id: str, body: UserEdit) -> dict:
+async def edit_user(
+    request: Request, user_id: str, body: UserEdit, actor: User = Depends(require_admin)
+) -> dict:
+    accounts = _accounts(request)
+    before = accounts.get(user_id)
+    if before is None:
+        raise HTTPException(404, "No such user")
+    known_apps(request, body.app_roles)
     try:
-        return _accounts(request).update(user_id, role=body.role, password=body.password)
+        after = accounts.update(
+            user_id, role=body.role, password=body.password, app_roles=body.app_roles
+        )
     except KeyError:
         raise HTTPException(404, "No such user") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    audit = _audit(request)
+    was, now = _role_line(request, before), _role_line(request, after)
+    if was != now:
+        audit.record(actor.username, user_id, after["username"], "role", f"{was} → {now}")
+    if body.password is not None:
+        audit.record(actor.username, user_id, after["username"], "password", "Password reset")
+    return after
 
 
 @users.delete("/{user_id}", status_code=204)
-async def delete_user(request: Request, user_id: str) -> None:
+async def delete_user(request: Request, user_id: str, actor: User = Depends(require_admin)) -> None:
     user = _accounts(request).get(user_id)
     if user is None:
         raise HTTPException(404, "No such user")
@@ -169,4 +252,5 @@ async def delete_user(request: Request, user_id: str) -> None:
         raise HTTPException(404, "No such user") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _audit(request).record(actor.username, user_id, user["username"], "removed", "Account removed")
     request.app.state.apps.tell_apps_account_deleted(user_id, user["username"])

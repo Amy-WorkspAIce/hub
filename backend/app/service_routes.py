@@ -82,18 +82,31 @@ async def create_account(
     return {"key": key, "account": account}
 
 
-@admin.put("/service-accounts/{account_id}")
-async def change_account(request: Request, account_id: str, body: AccountChange) -> dict:
+@admin.get("/service-accounts/{account_id}/history")
+async def account_history(request: Request, account_id: str, limit: int = 50) -> dict:
+    """Who changed this account, and how (AMY-156)."""
     try:
-        return await _sa(request).update(account_id, body.description, body.apps)
+        return {"events": _sa(request).history(account_id, max(1, min(limit, 200)))}
+    except ServiceAccountError as exc:
+        raise _fail(exc) from None
+
+
+@admin.put("/service-accounts/{account_id}")
+async def change_account(
+    request: Request, account_id: str, body: AccountChange, user: User = Depends(require_admin)
+) -> dict:
+    try:
+        return await _sa(request).update(account_id, body.description, body.apps, user.username)
     except ServiceAccountError as exc:
         raise _fail(exc) from None
 
 
 @admin.post("/service-accounts/{account_id}/rotate")
-async def rotate_account(request: Request, account_id: str) -> dict:
+async def rotate_account(
+    request: Request, account_id: str, user: User = Depends(require_admin)
+) -> dict:
     try:
-        return {"key": await _sa(request).rotate(account_id)}
+        return {"key": await _sa(request).rotate(account_id, user.username)}
     except ServiceAccountError as exc:
         raise _fail(exc) from None
 
@@ -107,9 +120,11 @@ async def sync_account(request: Request, account_id: str) -> dict:
 
 
 @admin.delete("/service-accounts/{account_id}", status_code=204)
-async def delete_account(request: Request, account_id: str) -> None:
+async def delete_account(
+    request: Request, account_id: str, user: User = Depends(require_admin)
+) -> None:
     try:
-        await _sa(request).delete(account_id)
+        await _sa(request).delete(account_id, user.username)
     except ServiceAccountError as exc:
         raise _fail(exc) from None
 

@@ -26,6 +26,7 @@ from app import (
 )
 from app.appearance import Appearance
 from app.apps import AppManager
+from app.audit import Audit
 from app.auth import Accounts
 from app.backups import Backups
 from app.catalog import Discovery
@@ -82,10 +83,11 @@ def create_app(
     app.state.docker = docker or Docker(settings.docker_host)
     app.state.store = Store(settings.data_dir)
     app.state.accounts = Accounts(app.state.store)
+    app.state.audit = Audit(app.state.store)
     app.state.appearance = Appearance(app.state.store, settings.data_dir)
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
     app.state.service_accounts = ServiceAccounts(
-        app.state.store, app.state.apps, app.state.accounts
+        app.state.store, app.state.apps, app.state.accounts, app.state.audit
     )
     app.state.service_accounts.scope_older_grants()
     app.state.signup = Signup(app.state.store)

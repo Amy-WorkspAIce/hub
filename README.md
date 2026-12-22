@@ -17,6 +17,14 @@ pick as their own containers, connects them to each other, and keeps them update
 - **Accounts:** on first start, enter the API key from the logs once to create the admin
   account; after that people sign in with a username and password. Admins add people as
   **admins** (manage apps, settings, users) or **members** (see and open apps).
+- **Roles per app** (v0.24, AMY-156): the suite role is each person's default in every app;
+  **Admin in…** on Users overrides it app by app (a member who is admin in Tasks only, or an
+  admin who is a member in one app). The hub puts the role for that app in the tokens it signs
+  (Open, Home, Amy acting for someone), so apps need no change. Only suite admins use the Admin
+  Dashboard. Invites can carry per-app roles too, and **Your account** lists what you
+  administer. Every change to a person or service account (roles, scopes, keys, people added
+  or removed) is in an audit log, shown on each account (**History**) and under **Recent
+  changes**; it's admin-only, apart from the app history service accounts can read.
 - **Update alerts:** the hub checks GitHub's registry for newer images of each installed app
   (on start, every 6 hours, or on demand) and badges the ones with an update. **Update all**
   updates them one after another.
@@ -118,6 +126,15 @@ history (`GET /api/hub/history`, "service account scopes") and in a notice on Se
 listing who lost which admin scope, until an admin dismisses it. A new grant without scopes
 gets its role's least privilege (viewer reads, editor reads and writes), never admin; *Read and
 write* leaves admin scopes out too, and they're listed apart, to tick on purpose.
+
+**Presets follow app updates** (v0.24, AMY-156): a grant can be a preset instead of a list:
+`{"preset": "read" | "write" | "admin"}` (*Read everything*, *Read and write*, *Admin*). The hub
+works its scopes out from what the app declares, and again after each update, so an *Admin*
+account gets the scopes a newer version adds (recorded in its history). *Custom* keeps exactly
+what's ticked. **Admin in every app…** sets *Admin* everywhere at once, Admin Dashboard
+included (install, update, start, stop, settings), but never people, keys, backups or service
+accounts, and apps installed later aren't added by themselves. Existing grants keep their exact
+scopes: nothing is widened on update.
 
 **Bots work for someone** (v0.22, AMY-182/183): the admin who makes or approves an account is
 its **sponsor**, and the hub sends that to each app. Apps share what the bot creates with its

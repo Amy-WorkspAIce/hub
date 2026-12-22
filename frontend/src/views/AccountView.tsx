@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { Api, User } from "../api";
+import { useEffect, useState } from "react";
+import type { AccountApp, Api, User } from "../api";
 import { OwnTheme } from "./Appearance";
 
 type Props = { api: Api; user: User; onError: (e: unknown) => void };
@@ -10,6 +10,13 @@ export function AccountView({ api, user, onError }: Props) {
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [message, setMessage] = useState("");
+  const [adminIn, setAdminIn] = useState<AccountApp[] | null>(null);
+  useEffect(() => {
+    api
+      .authStatus()
+      .then((s) => setAdminIn(s.user?.admin_in ?? []))
+      .catch(onError);
+  }, [api, onError]);
 
   return (
     <div className="page settings">
@@ -18,6 +25,22 @@ export function AccountView({ api, user, onError }: Props) {
         <h2>
           {user.username} <span className="readout">{user.role}</span>
         </h2>
+        <p className="muted small">
+          {user.role === "admin"
+            ? "You manage the Admin Dashboard: apps, settings, people and service accounts."
+            : "You can see the installed apps and open them. The Admin Dashboard's settings are for admins."}
+        </p>
+        {adminIn && (
+          <p className="small">
+            {adminIn.length ? (
+              <>
+                You're an admin in <strong>{adminIn.map((a) => a.name).join(", ")}</strong>: you can change those apps' own settings.
+              </>
+            ) : (
+              "You're a member in every app: you use them, but don't manage their settings."
+            )}
+          </p>
+        )}
       </section>
 
       <section className="card setting">

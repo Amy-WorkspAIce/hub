@@ -227,3 +227,8 @@ textarea.code-input { width: 100%; font: var(--type-code); margin: var(--space-2
 .home-pointer { font-size: 0.9em; margin: 0; }
 .feature-list { list-style: none; padding: 0; margin: 0 0 var(--space-2); display: grid; gap: var(--space-2); }
 .feature-list .toggle { align-items: flex-start; white-space: normal; }
+.app-roles { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+.user-row .full, .user-history { flex-basis: 100%; }
+.audit li { overflow-wrap: anywhere; }
+.add-user .app-roles, .invite-form .app-roles { grid-column: 1 / -1; order: 1; }
+.add-user .full { order: 2; }

@@ -15,6 +15,11 @@ touch inside an app (which projects, which documents) stays the app's business.
 (app.scopes): status, logs (anything like a key blanked out), history, the catalog, settings,
 and managing apps. People, keys, backups and service accounts are never among them.
 
+**Presets** (AMY-156): a grant can name ``"preset": "read" | "write" | "admin"`` instead of a
+hand-picked list. The hub works out its scopes from what the app declares, and again after
+every app update, so an Admin account gets scopes a newer version adds. Grants without a preset
+keep exactly the scopes they list. Every change to an account goes in the audit log.
+
 **Requests** (off by default, Settings): a bot can ask for an account itself. It makes its
 own key, sends it once with the name and apps it wants, and polls ``GET
 /api/service-accounts/me`` with that key as its bearer token. The hub keeps only the hash, so
@@ -33,6 +38,7 @@ import uuid
 import httpx
 
 from app.apps import AppManager
+from app.scopes import PRESETS, hub_declared, preset_scopes
 from app.store import InstalledApp, Store
 
 log = logging.getLogger(__name__)
@@ -117,6 +123,15 @@ def older_scopes(app_id: str, grants: dict, app: InstalledApp | None) -> tuple[l
     return given, [s for s in before if s in admin]
 
 
+def declared(app_id: str, app: InstalledApp | None) -> list[tuple[str, bool, bool]] | None:
+    """An app's scopes as ``(id, write, admin)``, or None if it declares none."""
+    if app_id == HUB:
+        return hub_declared()
+    if app is None or not app.manifest.scopes:
+        return None
+    return [(s.id, s.write, s.manages) for s in app.manifest.scopes]
+
+
 def grant_items(app_id: str, app: InstalledApp | None) -> dict | None:
     """What a grant can name by key in this app (older Tasks manifests: projects)."""
     if app is not None and app.manifest.grant_items is not None:
@@ -133,10 +148,11 @@ def new_key() -> str:
 
 
 class ServiceAccounts:
-    def __init__(self, store: Store, apps: AppManager, people=None):
+    def __init__(self, store: Store, apps: AppManager, people=None, audit=None):
         self.store = store
         self.apps = apps
         self.people = people
+        self.audit = audit
         self._recent: dict[str, list[float]] = {}
         apps.started_hooks.append(self.sync_app)
 
@@ -145,6 +161,40 @@ class ServiceAccounts:
         data.setdefault("accounts", {})
         data.setdefault("requests", {})
         return data
+
+    def _note(self, by: str, account: dict, kind: str, detail: str) -> None:
+        if self.audit is not None:
+            self.audit.record(by, f"service:{account['id']}", account["name"], kind, detail)
+
+    def history(self, account_id: str, limit: int = 50) -> list[dict]:
+        self._account(account_id)
+        return self.audit.events(f"service:{account_id}", limit) if self.audit else []
+
+    def _app_name(self, app_id: str) -> str:
+        if app_id == HUB:
+            return HUB_VIEW["name"]
+        app = self.store.get_app(app_id)
+        return app.manifest.name if app else app_id
+
+    def grant_text(self, app_id: str, grants: dict | None) -> str:
+        """One app's grant in words, for the audit log: "Tasks: Admin" or the scopes."""
+        g = grants or {}
+        what = PRESETS.get(g.get("preset") or "") or ", ".join(g.get("scopes") or []) or "nothing"
+        named = [v for k, v in g.items() if isinstance(v, list) and k != "scopes" and v]
+        items = f"; {', '.join(named[0])} ({g.get('role') or 'viewer'})" if named else ""
+        return f"{self._app_name(app_id)}: {what}{items}"
+
+    def _changes(self, before: dict, after: dict) -> list[str]:
+        out = []
+        for app_id in sorted({*before, *after}):
+            if app_id not in after:
+                out.append(f"Removed {self._app_name(app_id)}")
+            elif app_id not in before:
+                out.append(f"Added {self.grant_text(app_id, after[app_id])}")
+            elif before[app_id] != after[app_id]:
+                old = self.grant_text(app_id, before[app_id]).split(": ", 1)[1]
+                out.append(f"{self.grant_text(app_id, after[app_id])} (was {old})")
+        return out
 
     def requests_enabled(self) -> bool:
         return bool(self.store.settings().get("service_account_requests"))
@@ -252,7 +302,18 @@ class ServiceAccounts:
         out = {}
         for a, g in apps.items():
             g = dict(g or {})
-            if "scopes" in g:
+            if g.get("preset") is not None:
+                if g["preset"] not in PRESETS:
+                    raise ServiceAccountError(f"A preset is one of {', '.join(PRESETS)}.")
+                found = declared(a, supported.get(a))
+                if found is None:
+                    raise ServiceAccountError(
+                        f"This version of {a} has no scopes, so a preset means nothing there: "
+                        "update it first."
+                    )
+                g["scopes"] = preset_scopes(g["preset"], found)
+            elif "scopes" in g:
+                g.pop("preset", None)
                 if not isinstance(g["scopes"], list) or len(g["scopes"]) > 100:
                     raise ServiceAccountError('Scopes are a list, like ["tasks:read"].')
                 g["scopes"] = sorted({str(s)[:60] for s in g["scopes"]})
@@ -279,6 +340,8 @@ class ServiceAccounts:
         """A new account. Returns (its key, shown once; the account)."""
         key = new_key()
         account = self._add_account(name, description, apps, key_hash(key), by, "admin")
+        apps_text = "; ".join(self.grant_text(a, g) for a, g in account["apps"].items())
+        self._note(by, account, "added", f"Made with {apps_text or 'no apps'}")
         await self.sync(account["id"])
         return key, self._public_account(self._account(account["id"]))
 
@@ -316,7 +379,11 @@ class ServiceAccounts:
         return result["account"]
 
     async def update(
-        self, account_id: str, description: str | None, apps: dict[str, dict] | None
+        self,
+        account_id: str,
+        description: str | None,
+        apps: dict[str, dict] | None,
+        by: str = "API key",
     ) -> dict:
         before = self._account(account_id)
         removed: list[str] = []
@@ -334,14 +401,17 @@ class ServiceAccounts:
                     a.get("sync", {}).pop(gone, None)
 
         self.store.update(FILE, apply)
+        if apps is not None:
+            for line in self._changes(before["apps"], apps):
+                self._note(by, before, "scopes", line)
         for app_id in removed:
             await self._remove_from(app_id, account_id)
         await self.sync(account_id)
         return self._public_account(self._account(account_id))
 
-    async def rotate(self, account_id: str) -> str:
+    async def rotate(self, account_id: str, by: str = "API key") -> str:
         """A new key for the account; the old one stops working once each app has the new one."""
-        self._account(account_id)
+        self._note(by, self._account(account_id), "key", "New key; the old one stopped working")
         key = new_key()
 
         def apply(data: dict) -> None:
@@ -351,8 +421,9 @@ class ServiceAccounts:
         await self.sync(account_id)
         return key
 
-    async def delete(self, account_id: str) -> None:
+    async def delete(self, account_id: str, by: str = "API key") -> None:
         account = self._account(account_id)
+        self._note(by, account, "removed", "Revoked")
         for app_id in account["apps"]:
             await self._remove_from(app_id, account_id)
         self.store.update(FILE, lambda d: d.get("accounts", {}).pop(account_id, None))
@@ -440,6 +511,8 @@ class ServiceAccounts:
             )
 
         self.store.update(FILE, apply)
+        apps_text = "; ".join(self.grant_text(a, g) for a, g in account["apps"].items())
+        self._note(by, account, "added", f"Request approved with {apps_text or 'no apps'}")
         await self.sync(account["id"])
         return self._public_account(self._account(account["id"]))
 
@@ -519,7 +592,9 @@ class ServiceAccounts:
         body = {
             "name": account["name"],
             "key_hash": account["key_hash"],
-            "grants": account["apps"].get(app_id) or {},
+            "grants": {
+                k: v for k, v in (account["apps"].get(app_id) or {}).items() if k != "preset"
+            },
             "sponsor": self.sponsor(account),
         }
         try:
@@ -604,6 +679,37 @@ class ServiceAccounts:
             )
         return changes
 
+    def refresh_presets(self) -> "list[dict]":
+        """Work out preset grants again from what each app declares now (AMY-156), so an Admin
+        account gets the scopes a newer app version adds. Each change goes in the audit log."""
+        installed = self.store.apps()
+        changes: list[dict] = []
+
+        def apply(data: dict) -> None:
+            for a in data.get("accounts", {}).values():
+                for app_id, g in a["apps"].items():
+                    if not g or g.get("preset") not in PRESETS:
+                        continue
+                    found = declared(app_id, installed.get(app_id))
+                    if found is None:
+                        continue
+                    new, old = preset_scopes(g["preset"], found), g.get("scopes") or []
+                    if new != old:
+                        g["scopes"] = new
+                        changes.append({"account": a, "app": app_id, "preset": g["preset"],
+                                        "added": sorted(set(new) - set(old)),
+                                        "gone": sorted(set(old) - set(new))})  # fmt: skip
+
+        self.store.update(FILE, apply)
+        for c in changes:
+            parts = [f"now also {', '.join(c['added'])}"] if c["added"] else []
+            parts += [f"no longer {', '.join(c['gone'])}"] if c["gone"] else []
+            self._note(
+                "app update", c["account"], "scopes",
+                f"{self._app_name(c['app'])} ({PRESETS[c['preset']]}): {'; '.join(parts)}",
+            )  # fmt: skip
+        return changes
+
     def scope_changes(self) -> "list[dict]":
         """Grants given real scopes (AMY-129) that the admin hasn't dismissed yet."""
         data = self._data()
@@ -619,6 +725,7 @@ class ServiceAccounts:
     async def sync(self, account_id: str, only: str | None = None) -> dict:
         """Push the account to its apps (or just ``only``) and record how that went."""
         self.scope_older_grants()
+        self.refresh_presets()
         account = self._account(account_id)
         results = {}
         for app_id in account["apps"]:

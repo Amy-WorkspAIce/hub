@@ -24,7 +24,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from app.apps import AppError
-from app.auth import MIN_PASSWORD, ROLES, User, require_admin, verify_password
+from app.auth import MIN_PASSWORD, ROLES, Accounts, User, require_admin, verify_password
+from app.auth_routes import known_apps
 from app.docker import DockerError
 from app.store import Store
 
@@ -68,13 +69,17 @@ class Signup:
         ]
         return sorted(out, key=lambda i: -i["created_at"])
 
-    def create_invite(self, role: str, days: int, by: str, note: str = "") -> tuple[dict, str]:
+    def create_invite(
+        self, role: str, days: int, by: str, note: str = "", app_roles: dict | None = None
+    ) -> tuple[dict, str]:
         if role not in ROLES:
             raise ValueError("Unknown role")
+        overrides = Accounts.clean_app_roles(app_roles, role)
         code = secrets.token_urlsafe(18)
         now = time.time()
         invite = {"id": uuid.uuid4().hex[:12], "hash": _hash(code), "role": role,
-                  "note": note.strip()[:100], "created_by": by, "created_at": now,
+                  "app_roles": overrides, "note": note.strip()[:100], "created_by": by,
+                  "created_at": now,
                   "expires_at": now + max(1, min(days, 30)) * 86400, "used_by": None,
                   "used_at": None}  # fmt: skip
         self.store.update("invites.json", lambda d: d.__setitem__(invite["id"], invite))
@@ -195,9 +200,17 @@ async def home_signup(request: Request, body: SignupIn) -> dict:
     try:
         if invite:
             signup.use_invite(invite["id"], body.username.strip())
-        user = accounts.create(body.username, body.password, role)
+        user = accounts.create(
+            body.username, body.password, role, invite.get("app_roles") if invite else None
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    over = ", ".join(f"{k}: {v}" for k, v in sorted((user.get("app_roles") or {}).items()))
+    request.app.state.audit.record(
+        f"invite from {invite['created_by']}" if invite else "open sign-up",
+        user["id"], user["username"], "added",
+        f"Signed up in Home as {role}" + (f" ({over})" if over else ""),
+    )  # fmt: skip
     return {"user": {k: user[k] for k in ("id", "username", "role")}}
 
 
@@ -274,10 +287,11 @@ async def home_token(request: Request, body: TokenIn) -> dict:
     app). ``access``: a 5-minute token for calling the app's API as the person."""
     me = _user(request, body.user_id)
     manager = request.app.state.apps
+    role = request.app.state.accounts.role_in(request.app.state.accounts.get(me["id"]), body.app_id)
     try:
         if body.kind == "open":
-            return manager.sign_in(body.app_id, me["id"], me["username"], me["role"])
-        return {"access": manager.access(body.app_id, me["id"], me["username"], me["role"])}
+            return manager.sign_in(body.app_id, me["id"], me["username"], role)
+        return {"access": manager.access(body.app_id, me["id"], me["username"], role)}
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -299,9 +313,8 @@ async def person_token(
     if body.app_id == caller:
         raise HTTPException(400, "An app doesn't need a token for itself.")
     try:
-        token = request.app.state.apps.access(
-            body.app_id, user["id"], user["username"], user["role"]
-        )
+        role = request.app.state.accounts.role_in(user, body.app_id)
+        token = request.app.state.apps.access(body.app_id, user["id"], user["username"], role)
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"access": token, "expires_in": 300}
@@ -338,6 +351,7 @@ class InviteIn(BaseModel):
     role: str = "member"
     days: int = Field(default=INVITE_DAYS, ge=1, le=30)
     note: str = Field(default="", max_length=100)
+    app_roles: dict[str, str] | None = None
 
 
 @admin.post("/invites", status_code=201)
@@ -345,9 +359,10 @@ async def create_invite(
     request: Request, body: InviteIn, user: User = Depends(require_admin)
 ) -> dict:
     """A link someone opens in Home to sign up. The code is shown only now."""
+    known_apps(request, body.app_roles)
     try:
         invite, code = request.app.state.signup.create_invite(
-            body.role, body.days, user.username, body.note
+            body.role, body.days, user.username, body.note, body.app_roles
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc

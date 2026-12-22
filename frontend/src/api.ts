@@ -18,7 +18,23 @@ export const setPref = (name: string, value: string) => storageSet(`amy.hub.${na
 
 export class AuthError extends Error {}
 
-export type User = { id: string; username: string; role: "admin" | "member"; created_at?: number };
+export type Role = "admin" | "member";
+
+/** A person: their suite role (the default everywhere), per-app overrides (AMY-156), and, for yourself, the apps you can administer. */
+export type User = {
+  id: string;
+  username: string;
+  role: Role;
+  created_at?: number;
+  app_roles?: Record<string, Role>;
+  admin_in?: AccountApp[];
+};
+
+/** An app that signs people in with their hub account, where a per-app role means something. */
+export type AccountApp = { id: string; name: string };
+
+/** One change to a person or service account: who made it, and what changed. */
+export type AuditEvent = { at: number; by: string; target: string; name: string; kind: string; detail: string };
 
 export class Api {
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -43,10 +59,10 @@ export class Api {
   signupSettings = () => this.request<SignupSettings>("/api/signup");
   setSignupMode = (mode: SignupMode) =>
     this.request<SignupSettings>("/api/signup", { method: "PUT", body: JSON.stringify({ mode }) });
-  createInvite = (role: string, days: number, note: string) =>
+  createInvite = (role: string, days: number, note: string, appRoles: Record<string, Role> = {}) =>
     this.request<{ invite: Invite; code: string; home: HomePorts | null }>("/api/signup/invites", {
       method: "POST",
-      body: JSON.stringify({ role, days, note }),
+      body: JSON.stringify({ role, days, note, app_roles: appRoles }),
     });
   deleteInvite = (id: string) => this.request<void>(`/api/signup/invites/${id}`, { method: "DELETE" });
   setup = (apiKey: string, username: string, password: string) =>
@@ -57,9 +73,13 @@ export class Api {
   changePassword = (current: string, next: string) =>
     this.request<unknown>("/api/auth/password", { method: "PUT", body: JSON.stringify({ current, new: next }) });
   users = () => this.request<User[]>("/api/users");
-  createUser = (username: string, password: string, role: string) =>
-    this.request<User>("/api/users", { method: "POST", body: JSON.stringify({ username, password, role }) });
-  updateUser = (id: string, patch: { role?: string; password?: string }) =>
+  createUser = (username: string, password: string, role: string, appRoles: Record<string, Role> = {}) =>
+    this.request<User>("/api/users", { method: "POST", body: JSON.stringify({ username, password, role, app_roles: appRoles }) });
+  userApps = () => this.request<{ apps: AccountApp[] }>("/api/users/apps");
+  userHistory = (id: string) => this.request<{ events: AuditEvent[] }>(`/api/users/${id}/history`);
+  accountChanges = () => this.request<{ events: AuditEvent[] }>("/api/users/changes?limit=30");
+  serviceAccountHistory = (id: string) => this.request<{ events: AuditEvent[] }>(`/api/service-accounts/${id}/history`);
+  updateUser = (id: string, patch: { role?: string; password?: string; app_roles?: Record<string, Role> }) =>
     this.request<User>(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
   deleteUser = (id: string) => this.request<void>(`/api/users/${id}`, { method: "DELETE" });
 
@@ -337,6 +357,7 @@ export type SignupMode = "off" | "invite" | "open";
 export type Invite = {
   id: string;
   role: string;
+  app_roles?: Record<string, Role>;
   note: string;
   created_by: string;
   created_at: number;

@@ -51,7 +51,28 @@ SCOPES = ScopeMap(
 
 OLD_HUB = ["history:read", "logs:read", "status:read"]
 
+PRESETS = {"read": "Read everything", "write": "Read and write", "admin": "Admin"}
+
+
+def preset_scopes(preset: str, declared: list[tuple[str, bool, bool]]) -> list[str]:
+    """The scopes a preset means among an app's declared ``(id, write, admin)`` scopes
+    (AMY-156): read is every read scope, write adds every change but not admin, admin is all.
+    Worked out again whenever the app's scopes change, so a preset follows app updates."""
+    if preset == "read":
+        return sorted(i for i, write, _ in declared if not write)
+    if preset == "write":
+        return sorted(i for i, _, admin in declared if not admin)
+    return sorted(i for i, _, _ in declared)
+
+
+def hub_declared() -> list[tuple[str, bool, bool]]:
+    return [(s.id, s.write, s.admin) for s in SCOPES.scopes.values()]
+
 
 def hub_scopes(grants: dict | None) -> list[str]:
-    """What an account may do in the hub: only the scopes its grant lists (AMY-129)."""
-    return [s for s in (grants or {}).get("scopes") or [] if s in SCOPES.scopes]
+    """What an account may do in the hub: its preset's scopes, else only the scopes its grant
+    lists (AMY-129). Even Admin never reaches people, keys, backups or service accounts."""
+    grants = grants or {}
+    if grants.get("preset") in PRESETS:
+        return preset_scopes(grants["preset"], hub_declared())
+    return [s for s in grants.get("scopes") or [] if s in SCOPES.scopes]

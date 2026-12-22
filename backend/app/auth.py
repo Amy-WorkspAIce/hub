@@ -7,6 +7,11 @@ people sign in with a username and password; the browser keeps an HttpOnly sessi
 Roles: **admin** (manage apps, settings and users) and **member** (see and open apps). The API
 key still works as a bearer token for scripts and counts as an admin.
 
+**Per-app roles** (AMY-156): the suite role is the default in every app, and ``app_roles`` can
+override it app by app (``{"tasks": "admin"}``: a member everywhere but an admin in Tasks). The
+hub puts the role for that app in the tokens it signs, so apps need no change. Only a suite
+admin can use the Admin Dashboard; an app admin manages only that app.
+
 Passwords are hashed with scrypt (stdlib); sessions are random tokens stored hashed, so the
 files on disk can't be replayed. Failed sign-ins are rate limited per client address.
 """
@@ -27,6 +32,7 @@ from app.store import Store
 COOKIE = "amy_hub_session"
 SESSION_DAYS = 30
 ROLES = ("admin", "member")
+APP_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 USERNAME = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
 MIN_PASSWORD = 8
 CSRF_HEADER = "x-amy-hub"
@@ -101,12 +107,31 @@ class Accounts:
     def get(self, user_id: str) -> dict | None:
         return self._users().get(user_id)
 
-    def create(self, username: str, password: str, role: str) -> dict:
+    @staticmethod
+    def clean_app_roles(app_roles: dict | None, role: str) -> dict[str, str]:
+        """Per-app overrides, keeping only those that differ from the suite role."""
+        out = {}
+        for app_id, r in (app_roles or {}).items():
+            if not APP_ID.match(str(app_id)) or r not in ROLES:
+                raise ValueError(f"Unknown app or role: {app_id} {r}")
+            if r != role:
+                out[app_id] = r
+        return out
+
+    @staticmethod
+    def role_in(user: dict, app_id: str) -> str:
+        """The person's role in one app: its override, else the suite role."""
+        return (user.get("app_roles") or {}).get(app_id, user["role"])
+
+    def create(
+        self, username: str, password: str, role: str, app_roles: dict | None = None
+    ) -> dict:
         username = username.strip()
         if not USERNAME.match(username):
             raise ValueError("Usernames are 2 to 32 letters, numbers, dots, dashes or underscores.")
         if role not in ROLES:
             raise ValueError("Unknown role")
+        overrides = self.clean_app_roles(app_roles, role)
         self.check_password_rules(password)
         if self.find(username):
             raise ValueError(f"The username '{username}' is taken.")
@@ -114,17 +139,28 @@ class Accounts:
             "id": uuid.uuid4().hex,
             "username": username,
             "role": role,
+            "app_roles": overrides,
             "password": hash_password(password),
             "created_at": time.time(),
         }
         self.store.update("users.json", lambda d: d.__setitem__(user["id"], user))
         return {k: v for k, v in user.items() if k != "password"}
 
-    def update(self, user_id: str, role: str | None = None, password: str | None = None) -> dict:
+    def update(
+        self,
+        user_id: str,
+        role: str | None = None,
+        password: str | None = None,
+        app_roles: dict | None = None,
+    ) -> dict:
         users = self._users()
         user = users.get(user_id)
         if user is None:
             raise KeyError(user_id)
+        suite = role if role is not None else user["role"]
+        if app_roles is None and role is not None:
+            app_roles = {**(user.get("app_roles") or {})}
+        overrides = self.clean_app_roles(app_roles, suite) if app_roles is not None else None
         if role is not None:
             if role not in ROLES:
                 raise ValueError("Unknown role")
@@ -136,6 +172,8 @@ class Accounts:
         def apply(d: dict) -> None:
             if role is not None:
                 d[user_id]["role"] = role
+            if overrides is not None:
+                d[user_id]["app_roles"] = overrides
             if password is not None:
                 d[user_id]["password"] = hash_password(password)
 
