@@ -6,7 +6,18 @@ import json
 from tests.conftest import AUTH, wait_job
 from tests.test_auth import H, setup_admin
 from tests.test_home import claims, install_home
-from tests.test_service_accounts import TASKS
+from tests.test_service_accounts import TASKS, wait_for
+
+
+def updated_to(client, scope: str) -> None:
+    """Wait until the installed Tasks declares ``scope`` (its update finished)."""
+
+    def has() -> bool:
+        apps = client.get("/api/service-accounts", headers=AUTH).json()["apps"]
+        tasks = next(a for a in apps if a["id"] == "tasks")
+        return any(s["id"] == scope for s in tasks["scopes"])
+
+    wait_for(has)
 
 
 def sam(client) -> dict:
@@ -128,7 +139,7 @@ def test_admin_preset_follows_app_updates(tmp_path, client, github):
     (tmp_path / "apps.d" / "tasks.json").write_text(json.dumps(newer))
     client.get("/api/catalog?refresh=true", headers=AUTH)
     client.post("/api/apps/tasks/update", headers=AUTH)
-    wait_job(client, "tasks")
+    updated_to(client, "forms:answer")
     client.post(f"/api/service-accounts/{account['id']}/sync", headers=AUTH)
     listing = client.get("/api/service-accounts", headers=AUTH).json()["accounts"][0]
     tasks = next(a for a in listing["apps"] if a["id"] == "tasks")
@@ -155,8 +166,9 @@ def test_existing_grants_are_not_widened(tmp_path, client, github):
     newer = {**TASKS, "scopes": [*TASKS["scopes"], {"id": "notes:read", "label": "Notes"}]}
     (tmp_path / "apps.d" / "tasks.json").write_text(json.dumps(newer))
     client.get("/api/catalog?refresh=true", headers=AUTH)
+    client.get("/api/catalog?refresh=true", headers=AUTH)
     client.post("/api/apps/tasks/update", headers=AUTH)
-    wait_job(client, "tasks")
+    updated_to(client, "notes:read")
     client.post(f"/api/service-accounts/{r.json()['account']['id']}/sync", headers=AUTH)
     listing = client.get("/api/service-accounts", headers=AUTH).json()["accounts"][0]
     assert listing["apps"][0]["grants"]["scopes"] == ["tasks:read"]
