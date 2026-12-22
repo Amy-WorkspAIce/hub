@@ -77,6 +77,7 @@ export function App() {
   if (!auth) return <div className="key-prompt"><p className="muted">Loading…</p></div>;
   if (auth.setupRequired) return <SetupForm api={api} onDone={(u) => setAuth({ setupRequired: false, user: u })} />;
   if (!user) return <LoginForm api={api} home={auth?.home ?? null} onDone={(u) => setAuth({ setupRequired: false, user: u, home: auth?.home ?? null })} />;
+  if (!admin && auth.home?.running) return <ToHome home={auth.home} />;
 
   const go = (v: View) => {
     if (window.location.pathname !== PATHS[v]) history.pushState(null, "", PATHS[v]);
@@ -151,6 +152,27 @@ export function App() {
         {view === "settings" && admin && <SettingsView api={api} onError={onError} />}
         {view === "account" && <AccountView api={api} user={user} onError={onError} />}
       </div>
+    </div>
+  );
+}
+
+/** Members work in Home: the Admin Dashboard is for setting the install up (AMY-76). With Home
+ * installed and running they're sent there; without it they keep the app list here. */
+function ToHome({ home }: { home: HomePorts }) {
+  const url = homeUrl(home);
+  useEffect(() => {
+    window.location.replace(url);
+  }, [url]);
+  return (
+    <div className="key-prompt">
+      <div className="brand big">
+        <Logo />
+        <p className="readout product">Admin Dashboard</p>
+      </div>
+      <p className="muted">The Admin Dashboard is where admins install and set up apps. Your apps, files and search are in Home.</p>
+      <a className="button primary" href={url}>
+        Go to Home
+      </a>
     </div>
   );
 }

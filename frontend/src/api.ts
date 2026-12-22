@@ -352,7 +352,7 @@ export type BackupStatus = {
 };
 
 /** Where Home is on this server (ADR-0017). */
-export type HomePorts = { port: number; https_port?: number | null; gateway_port?: number | null };
+export type HomePorts = { port: number; https_port?: number | null; gateway_port?: number | null; running?: boolean };
 export type SignupMode = "off" | "invite" | "open";
 export type Invite = {
   id: string;

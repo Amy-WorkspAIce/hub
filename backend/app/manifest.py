@@ -132,6 +132,7 @@ class AppManifest(BaseModel):
     scopes: list[ScopeInfo] = Field(default_factory=list, max_length=100)
     grant_items: GrantItems | None = None
     files: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+    search: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     home: HomeInfo | None = None
     acts_for_people: ActsForPeople | None = None
     features: list[FeatureInfo] = Field(default_factory=list, max_length=50)

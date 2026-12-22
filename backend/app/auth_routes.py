@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.auth import COOKIE, ROLES, User, current_user, require_admin, set_session_cookie
+from app.docker import DockerError
 
 public = APIRouter(prefix="/api/auth")
 users = APIRouter(prefix="/api/users", dependencies=[Depends(require_admin)])
@@ -49,8 +50,22 @@ async def auth_status(request: Request) -> dict:
     return {
         "setup_required": not accounts.any(),
         "user": user.public() | {"admin_in": admin_in(request, record)} if record else None,
-        "home": {"port": home.host_port, "https_port": home.https_host_port} if home else None,
+        "home": {
+            "port": home.host_port,
+            "https_port": home.https_host_port,
+            "running": await _running(request, home.id),
+        }
+        if home
+        else None,  # fmt: skip
     }
+
+
+async def _running(request: Request, app_id: str) -> bool:
+    try:
+        states = await request.app.state.apps.status()
+    except DockerError:
+        return False
+    return (states.get(app_id) or {}).get("state") == "running"
 
 
 @public.get("/home-address")

@@ -16,7 +16,9 @@ pick as their own containers, connects them to each other, and keeps them update
   its address and key passed in. Already running an AI Platform? Connect it in Settings.
 - **Accounts:** on first start, enter the API key from the logs once to create the admin
   account; after that people sign in with a username and password. Admins add people as
-  **admins** (manage apps, settings, users) or **members** (see and open apps).
+  **admins** (manage apps, settings, users) or **members** (see and open apps). Members who
+  sign in here are sent to Home when it's installed and running (v0.25, AMY-76); without Home
+  they keep the app list here.
 - **Roles per app** (v0.24, AMY-156): the suite role is each person's default in every app;
   **Admin in…** on Users overrides it app by app (a member who is admin in Tasks only, or an
   admin who is a member in one app). The hub puts the role for that app in the tokens it signs

@@ -25,7 +25,7 @@ def install_home(client, docker, github):
     github.manifests["Amy-WorkspAIce/home"] = HOME_MANIFEST
     github.manifests["Amy-WorkspAIce/tavern"] = {
         **TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET",
-        "files": "/api/files"}  # fmt: skip
+        "files": "/api/files", "search": "/api/search"}  # fmt: skip
     client.get("/api/catalog?refresh=true", headers=AUTH)
     for app_id in ("ai-platform", "tavern", "home"):
         body = {"id": app_id, "variant": "slim"} if app_id == "ai-platform" else {"id": app_id}
@@ -97,6 +97,7 @@ def test_home_api(client, docker, github):
     }
     assert set(apps) == {"ai-platform", "tavern"}
     assert apps["tavern"]["files"] == "/api/files" and apps["tavern"]["accounts"] is True
+    assert apps["tavern"]["search"] == "/api/search" and apps["ai-platform"]["search"] is None
     assert apps["tavern"]["internal_url"] == "http://tavern:8490"
     access = client.post("/api/home/tokens", headers=home,
                          json={"user_id": sam["id"], "app_id": "tavern", "kind": "access"}).json()["access"]  # fmt: skip
@@ -119,7 +120,8 @@ def test_home_api(client, docker, github):
                       json={"current": "member pass", "new": "new password"}).status_code == 200  # fmt: skip
     client.delete(f"/api/users/{sam['id']}", headers=H)
     assert client.get(f"/api/home/users/{sam['id']}", headers=home).status_code == 404
-    assert client.get("/api/auth/status").json()["home"]["port"]
+    home_info = client.get("/api/auth/status").json()["home"]
+    assert home_info["port"] and home_info["running"] is True
 
 
 def test_members_cant_manage_signup(client):
