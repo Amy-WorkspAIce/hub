@@ -539,6 +539,13 @@ class AppManager:
             return {}
         return {f.id: app.features.get(f.id, f.default) for f in app.manifest.features}
 
+    def port_map(self) -> dict[str, dict]:
+        """App id -> its ports, so one app's page can link into another (AMY-197)."""
+        return {
+            a.id: {"port": a.host_port, "https_port": a.https_host_port}
+            for a in self.store.apps().values()
+        }
+
     def customization(self, app_id: str) -> dict:
         app = self._get(app_id)
         return {

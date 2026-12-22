@@ -533,6 +533,12 @@ def test_hoster_customization(make_client, docker):
         assert got["frontend_location"] == "/mnt/user/appdata/amy/ai-platform-frontend"
         theme = client.get("/api/theme?app=ai-platform").json()
         assert theme["features"] == {"folders": True, "images": False}
+        port = next(
+            a
+            for a in client.get("/api/apps", headers=AUTH).json()["apps"]
+            if a["id"] == "ai-platform"
+        )["host_port"]
+        assert theme["apps"]["ai-platform"]["port"] == port
         r = client.put("/api/apps/ai-platform/customize", headers=AUTH,
                        json={"features": {"folders": False, "images": True}})  # fmt: skip
         assert r.status_code == 200
