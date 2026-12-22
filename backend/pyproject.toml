@@ -1,6 +1,6 @@
 [project]
 name = "amy-hub"
-version = "0.24.2"
+version = "0.25.0"
 description = "Amy-WorkspAIce hub: install, connect and launch the suite's apps."
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.11"
