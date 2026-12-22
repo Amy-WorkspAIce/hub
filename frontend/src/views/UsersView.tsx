@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { homeUrl, type Api, type Invite, type SignupSettings, type SignupMode, type User } from "../api";
-import { Icon } from "../icons";
+import { Icon } from "@amy-workspaice/suite/icons";
 import { confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
 type Props = { api: Api; me: User; onError: (e: unknown) => void };

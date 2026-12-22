@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Api, AuthError, homeUrl, type HomePorts, type User } from "./api";
-import { Icon } from "./icons";
+import { Icon } from "@amy-workspaice/suite/icons";
 import { DialogHost } from "@amy-workspaice/suite/dialog";
 import { useSuiteTheme } from "@amy-workspaice/suite/theme";
 import { AccountView } from "./views/AccountView";

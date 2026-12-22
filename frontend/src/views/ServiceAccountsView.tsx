@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Api, GrantItems, Grants, ScopeInfo, ServiceAccount, ServiceAccountRequest, ServiceAccountsResponse, ServiceApp } from "../api";
-import { Icon } from "../icons";
+import { Icon } from "@amy-workspaice/suite/icons";
 import { confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
 type Props = { api: Api; onError: (e: unknown) => void };

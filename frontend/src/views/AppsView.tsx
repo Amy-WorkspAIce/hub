@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Api, AppEvent, AppsResponse, CatalogApp, CatalogResponse, Customization, InstalledApp, Job } from "../api";
-import { Icon } from "../icons";
+import { Icon } from "@amy-workspaice/suite/icons";
 import { alertDialog, confirmDialog, promptDialog } from "@amy-workspaice/suite/dialog";
 
 type Props = {
