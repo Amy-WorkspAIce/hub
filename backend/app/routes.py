@@ -262,7 +262,7 @@ async def check_updates(request: Request) -> dict:
 
 @admin.post("/apps/update-all")
 async def update_all(request: Request) -> dict:
-    """Update every app with an update available, one at a time."""
+    """Update every app with an update available: downloads in parallel, then restarts."""
     manager = _manager(request)
     ids = [
         a for a, u in manager.updates.items() if u.get("available") and a in _store(request).apps()

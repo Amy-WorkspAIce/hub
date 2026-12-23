@@ -4,7 +4,7 @@ import time
 import pytest
 from pydantic import ValidationError
 
-from app.docker import demux
+from app.docker import DockerError, demux
 from app.manifest import AppManifest
 from tests.conftest import AUTH, wait_job
 from tests.fakes import AI_MANIFEST, TAVERN_MANIFEST, FakeGitHub
@@ -466,24 +466,75 @@ def test_uninstall_is_not_mistaken_for_missing(client, docker):
     assert "amy-ai-platform" not in docker.containers
 
 
-def test_update_all_updates_one_app_at_a_time(client, docker):
-    import time as _t
-
+def _install_two(client):
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    wait_job(client, "tavern")
     apps = client.app.state.apps
-    apps.updates["ai-platform"] = {"available": True, "checked_at": 0, "error": None}
-    pulls = len(docker.pulls)
-    queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
-    assert queued == ["ai-platform"]
-    for _ in range(100):
-        job = apps.jobs["ai-platform"]
-        if job.done and job.phase == "Updated":
-            break
+    for a in ("ai-platform", "tavern"):
+        apps.updates[a] = {"available": True, "checked_at": 0, "error": None}
+    return apps
+
+
+def _wait_all(apps, ids):
+    import time as _t
+
+    for _ in range(400):
+        finished = any(e["kind"] == "update all finished" for e in apps.history("hub"))
+        if finished and all(apps.jobs[a].done for a in ids):
+            return
         _t.sleep(0.05)
-    assert apps.jobs["ai-platform"].error is None
-    assert len(docker.pulls) == pulls + 1
+    raise AssertionError("updates didn't finish")
+
+
+def test_update_all_downloads_first_then_restarts_providers_first(client, docker, github):
+    apps = _install_two(client)
+    events: list[str] = []
+    pull, create = apps.docker.pull, apps.docker.create
+
+    async def spy_pull(image, *args, **kwargs):
+        events.append(f"pull {image}")
+        return await pull(image, *args, **kwargs)
+
+    async def spy_create(name, *args, **kwargs):
+        events.append(f"create {name}")
+        return await create(name, *args, **kwargs)
+
+    apps.docker.pull, apps.docker.create = spy_pull, spy_create
+    queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
+    assert sorted(queued) == ["ai-platform", "tavern"]
+    _wait_all(apps, queued)
+    assert all(apps.jobs[a].error is None for a in queued)
+    assert all(apps.jobs[a].phase == "Updated" for a in queued)
+    pulls = [i for i, e in enumerate(events) if e.startswith("pull")]
+    creates = [e for e in events if e.startswith("create")]
+    assert len(pulls) == 2
+    assert max(pulls) < events.index(creates[0])
+    assert creates[0] == "create amy-ai-platform"
+    assert apps.restart_order(["tavern", "ai-platform"]) == [["ai-platform"], ["tavern"]]
+    kinds = [e["kind"] for e in apps.history("hub")]
+    assert "update all" in kinds and "update all finished" in kinds
     assert client.post("/api/apps/update-all", headers=AUTH).json()["queued"] == []
+
+
+def test_update_all_keeps_going_when_one_download_fails(client, docker, github):
+    apps = _install_two(client)
+    pull = apps.docker.pull
+
+    async def flaky(image, *args, **kwargs):
+        if "tavern" in image:
+            raise DockerError("manifest unknown")
+        return await pull(image, *args, **kwargs)
+
+    apps.docker.pull = flaky
+    queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
+    _wait_all(apps, queued)
+    assert apps.jobs["tavern"].error and apps.jobs["ai-platform"].error is None
+    assert docker.containers["amy-tavern"]["state"] == "running"
+    finished = [e for e in apps.history("hub") if e["kind"] == "update all finished"][-1]
+    assert "failed: tavern" in finished["detail"]
 
 
 def test_hub_joins_the_suite_network_once(make_client, docker):

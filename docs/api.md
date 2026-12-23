@@ -33,7 +33,7 @@ docs (OpenAPI) are at `/docs` on a running hub.
 | GET | `/api/apps` | member | Installed apps: state, ports, update available, `has_key`, `accounts`, settings (secrets masked). |
 | POST | `/api/apps` | admin | `{id, variant?, settings?, host_port?}`: install (202; follow progress in `/api/apps`). |
 | POST | `/api/apps/check-updates` | admin | Check every app for a newer image. |
-| POST | `/api/apps/update-all` | admin | Update every app with an update available, one at a time; returns the ids `queued`. |
+| POST | `/api/apps/update-all` | admin | Update every app with an update available: downloads in parallel, then restarts (service providers first); returns the ids `queued`. |
 | POST | `/api/apps/{id}/{action}` | admin | `start` (recreates the container if it's missing), `stop`, `restart` or `update` (keeps data and settings). |
 | DELETE | `/api/apps/{id}` | admin | Uninstall (`?delete_data=true` also deletes its volume). |
 | GET | `/api/apps/{id}/logs` | admin | The container's recent logs (`?tail=`). |

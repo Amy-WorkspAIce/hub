@@ -29,7 +29,9 @@ pick as their own containers, connects them to each other, and keeps them update
   changes**; it's admin-only, apart from the app history service accounts can read.
 - **Update alerts:** the hub checks GitHub's registry for newer images of each installed app
   (on start, every 6 hours, or on demand) and badges the ones with an update. **Update all**
-  updates them one after another.
+  downloads the new images three at a time while every app keeps running, then restarts them:
+  apps that provide a service (the AI Platform) first, the rest together. An app whose download
+  or restart fails stays on its old version and the others carry on.
 - **Self-healing:** every minute the hub checks its apps. One whose start failed (e.g. the GPU
   wasn't ready at boot) is started; one whose container disappeared (e.g. an update cut short)
   is recreated from its saved settings, with its data intact. A failed update restores the app

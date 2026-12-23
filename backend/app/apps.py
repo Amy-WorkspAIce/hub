@@ -629,6 +629,21 @@ class AppManager:
     async def update(self, app_id: str, manifest: AppManifest | None = None) -> Job:
         """Pull the latest image and recreate the container with the same settings and data.
         A newer manifest (from the catalog) is adopted, keeping existing keys and values."""
+        app, job = await self._prepare_update(app_id, manifest)
+
+        async def run() -> None:
+            try:
+                if await self._download(app, job):
+                    await self._swap(app, job)
+            finally:
+                job.done = True
+
+        self._spawn(run())
+        return job
+
+    async def _prepare_update(
+        self, app_id: str, manifest: AppManifest | None, job: Job | None = None
+    ) -> tuple[InstalledApp, Job]:
         app = self._get(app_id)
         if manifest is not None:
             if app.variant not in {v.id for v in manifest.variants}:
@@ -642,48 +657,58 @@ class AppManager:
             app.https_host_port = None
         for name in app.manifest.generated_keys():
             app.env.setdefault(name, new_key())
-        others = {k: v for k, v in self.store.apps().items() if k != app_id}
+        job = job or Job(app_id, "update")
+        self.jobs[app_id] = job
+        return app, job
+
+    def _connect_to_providers(self, app: InstalledApp) -> None:
+        others = {k: v for k, v in self.store.apps().items() if k != app.id}
         for name, req in app.manifest.requires.items():
             endpoint = self.service(name, others)
             if endpoint is not None:
                 app.env[req.url_env], app.env[req.key_env] = endpoint.url, endpoint.key
-        job = Job(app_id, "update")
-        self.jobs[app_id] = job
 
-        async def run() -> None:
-            try:
-                await self._pull(app, job)
-                job.phase = "Recreating container"
-                await self.docker.ensure_network(self.settings.network)
-                self.expect(app_id, "update")
-                await self.docker.remove(self.container(app_id))
-                await self._create(app, job)
-                self.store.save_app(app)
-                await self.docker.start(self.container(app_id))
-                await self._wire_dependents(app, job)
-                job.phase = "Updated"
-                self.record(app_id, "updated", f"Updated to the latest {app.manifest.image} image")
-                self._connect_soon(app)
-                await self.prune_images()
-                self.updates[app_id] = {
-                    "available": False,
-                    "checked_at": time.time(),
-                    "error": None,
-                }
-            except (DockerError, AppError) as exc:
-                job.error = str(exc)
-                self.record(app_id, "update failed", str(exc))
-                if await self._missing(app_id):
-                    try:
-                        await self.recreate(app, "Its update failed part-way")
-                        job.warning = "The update failed; the app was restored and is running."
-                    except (DockerError, AppError):
-                        pass
-            finally:
-                job.done = True
+    async def _download(self, app: InstalledApp, job: Job) -> bool:
+        """The first half of an update: fetch the new image while the app keeps running."""
+        try:
+            await self._pull(app, job)
+            job.phase = "Downloaded, waiting to restart"
+            job.completed = job.total
+            return True
+        except (DockerError, AppError) as exc:
+            job.error = str(exc)
+            self.record(app.id, "update failed", f"Couldn't download the new image: {exc}")
+            return False
 
-        self._spawn(run())
-        return job
+    async def _swap(self, app: InstalledApp, job: Job) -> bool:
+        """The second half of an update: make the container again from the new image. If that
+        fails part-way, the app is put back so it keeps running."""
+        try:
+            self._connect_to_providers(app)
+            job.phase = "Recreating container"
+            await self.docker.ensure_network(self.settings.network)
+            self.expect(app.id, "update")
+            await self.docker.remove(self.container(app.id))
+            await self._create(app, job)
+            self.store.save_app(app)
+            await self.docker.start(self.container(app.id))
+            await self._wire_dependents(app, job)
+            job.phase = "Updated"
+            self.record(app.id, "updated", f"Updated to the latest {app.manifest.image} image")
+            self._connect_soon(app)
+            await self.prune_images()
+            self.updates[app.id] = {"available": False, "checked_at": time.time(), "error": None}
+            return True
+        except (DockerError, AppError) as exc:
+            job.error = str(exc)
+            self.record(app.id, "update failed", str(exc))
+            if await self._missing(app.id):
+                try:
+                    await self.recreate(app, "Its update failed part-way")
+                    job.warning = "The update failed; the app was restored and is running."
+                except (DockerError, AppError):
+                    pass
+            return False
 
     async def wire_dependents(self, provider: InstalledApp) -> list[str]:
         """Connect installed apps to the services ``provider`` offers, when they use one and
@@ -753,26 +778,72 @@ class AppManager:
         except DockerError:
             return False
 
+    DOWNLOADS_AT_ONCE = 3
+    RESTARTS_AT_ONCE = 3
+
+    def restart_order(self, app_ids: list[str]) -> list[list[str]]:
+        """Waves of apps to restart: apps that provide a service other apps use (the AI
+        Platform) come first, each on its own, so the apps that use it restart against the
+        new version; the rest follow together."""
+        apps = self.store.apps()
+        providers = [a for a in app_ids if a in apps and apps[a].manifest.provides]
+        rest = [a for a in app_ids if a not in providers]
+        return [[a] for a in providers] + ([rest] if rest else [])
+
     async def update_all(self, manifests: dict[str, AppManifest | None]) -> list[str]:
-        """Update several apps one after another (big images, one download at a time). Each
-        shows "Waiting" until its turn. Returns the app ids queued."""
+        """Update several apps together. All new images are downloaded first, a few at a time,
+        while every app keeps running; then the apps are restarted, apps that provide a service
+        first. An app whose download or restart fails is reported and left running on its old
+        version; the others carry on. Returns the app ids queued."""
         queued = [a for a in manifests if not (self.jobs.get(a) and not self.jobs[a].done)]
-        for app_id in queued:
-            waiting = Job(app_id, "update", phase="Waiting for the other updates")
-            self.jobs[app_id] = waiting
+        prepared: dict[str, tuple[InstalledApp, Job]] = {}
+        for app_id in list(queued):
+            waiting = Job(app_id, "update", phase="Waiting to download")
+            try:
+                prepared[app_id] = await self._prepare_update(app_id, manifests[app_id], waiting)
+            except (DockerError, AppError) as exc:
+                self.jobs[app_id] = Job(app_id, "update", done=True, error=str(exc))
+        if len(prepared) > 1:
+            self.record("hub", "update all", f"Updating {', '.join(prepared)}")
+        downloads = asyncio.Semaphore(self.DOWNLOADS_AT_ONCE)
+        restarts = asyncio.Semaphore(self.RESTARTS_AT_ONCE)
+
+        async def download(app_id: str) -> bool:
+            app, job = prepared[app_id]
+            async with downloads:
+                ok = await self._download(app, job)
+            if not ok:
+                job.done = True
+            return ok
+
+        async def swap(app_id: str) -> None:
+            app, job = prepared[app_id]
+            async with restarts:
+                try:
+                    await self._swap(app, job)
+                finally:
+                    job.done = True
 
         async def run() -> None:
-            for app_id in queued:
-                try:
-                    job = await self.update(app_id, manifests[app_id])
-                except (DockerError, AppError) as exc:
-                    self.jobs[app_id] = Job(app_id, "update", done=True, error=str(exc))
-                    continue
-                while not job.done:
-                    await asyncio.sleep(1)
+            ids = list(prepared)
+            results = await asyncio.gather(*(download(a) for a in ids), return_exceptions=True)
+            ready = [a for a, ok in zip(ids, results, strict=True) if ok is True]
+            for a, ok in zip(ids, results, strict=True):
+                if isinstance(ok, BaseException):
+                    _, job = prepared[a]
+                    job.error, job.done = str(ok), True
+            for wave in self.restart_order(ready):
+                await asyncio.gather(*(swap(a) for a in wave), return_exceptions=True)
+            failed = [a for a in ids if prepared[a][1].error]
+            if len(ids) > 1:
+                done = [a for a in ids if a not in failed]
+                detail = f"Updated {', '.join(done) or 'nothing'}"
+                if failed:
+                    detail += f"; failed: {', '.join(failed)}"
+                self.record("hub", "update all finished", detail)
 
         self._spawn(run())
-        return queued
+        return list(prepared)
 
     async def uninstall(self, app_id: str, delete_data: bool = False) -> list[str]:
         """Remove the container (and optionally its data). Returns notes for the user."""
@@ -840,6 +911,8 @@ class AppManager:
             log.info("Removed %d old app image(s)", removed)
         return removed
 
+    CHECKS_AT_ONCE = 6
+
     async def check_updates(self, client) -> dict[str, dict]:
         """For each installed app: is a newer image published for its tag than the one running?"""
         s = self.store.settings()
@@ -852,20 +925,26 @@ class AppManager:
                     running[app_id] = c["ImageID"]
         except DockerError:
             return self.updates
-        results: dict[str, dict] = {}
-        for app in self.store.apps().values():
+        lookups = asyncio.Semaphore(self.CHECKS_AT_ONCE)
+
+        async def check(app: InstalledApp) -> dict:
             entry: dict = {"available": None, "checked_at": time.time(), "error": None}
             try:
                 tag = app.manifest.variant(app.variant).tag
-                latest = await remote_digest(
-                    client, app.manifest.image, tag, s.get("github_user"), token
-                )
+                async with lookups:
+                    latest = await remote_digest(
+                        client, app.manifest.image, tag, s.get("github_user"), token
+                    )
                 image = await self.docker.image(running[app.id]) if app.id in running else None
                 local = {d.split("@", 1)[-1] for d in (image or {}).get("RepoDigests") or []}
                 entry["available"] = bool(local) and latest not in local
             except (RegistryError, DockerError, KeyError) as exc:
                 entry["error"] = str(exc)
-            results[app.id] = entry
+            return entry
+
+        apps = list(self.store.apps().values())
+        entries = await asyncio.gather(*(check(a) for a in apps))
+        results = {a.id: e for a, e in zip(apps, entries, strict=True)}
         self.updates = results
         self.updates_checked_at = time.time()
         return results
