@@ -46,12 +46,42 @@ def access_token(secret: str, app_id: str, user_id: str, username: str, role: st
     return _sign(secret, claims)
 
 
-def event_token(secret: str, app_id: str, kind: str, user_id: str, username: str) -> str:
-    """An account event for an app (``account-deleted``): single use, 5 minutes."""
+def event_token(
+    secret: str, app_id: str, kind: str, user_id: str, username: str, **extra: object
+) -> str:
+    """An account event for an app (``account-deleted``, or ``account-changed`` with the
+    person's ``role`` there and ``sign_out``): single use, 5 minutes."""
     now = int(time.time())
-    claims = {"v": 1, "kind": kind, "aud": app_id, "sub": user_id, "name": username,
+    claims = {**extra, "v": 1, "kind": kind, "aud": app_id, "sub": user_id, "name": username,
               "iat": now, "exp": now + ACCESS_SECONDS, "jti": secrets.token_hex(12)}  # fmt: skip
     return _sign(secret, claims)
+
+
+def read_app_call(token: str, secret_of) -> str | None:
+    """The app id an app-call token was signed by, or None.
+
+    Apps that take hub accounts call the hub (``GET /api/people/directory``) with a token
+    signed by their own hub secret: ``{"kind": "app-call", "iss": <app id>, "aud": "hub",
+    "exp": <at most 2 minutes ahead>}``. ``secret_of(app_id)`` gives that app's secret."""
+    payload, _, sig = token.partition(".")
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        given = base64.urlsafe_b64decode(sig + "=" * (-len(sig) % 4))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(claims, dict) or claims.get("kind") != "app-call":
+        return None
+    app_id, exp = claims.get("iss"), claims.get("exp")
+    if claims.get("aud") != "hub" or not isinstance(app_id, str) or not isinstance(exp, int):
+        return None
+    now = time.time()
+    if exp < now or exp > now + TOKEN_SECONDS + 30:
+        return None
+    secret = secret_of(app_id)
+    if not secret:
+        return None
+    want = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest()
+    return app_id if hmac.compare_digest(want, given) else None
 
 
 def _sign(secret: str, claims: dict) -> str:

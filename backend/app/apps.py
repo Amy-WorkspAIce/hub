@@ -24,6 +24,8 @@ from app.manifest import AppManifest
 from app.registry import RegistryError, remote_digest
 from app.store import InstalledApp, Store
 
+HUB_URL_ENV = "AMY_HUB_URL"
+
 log = logging.getLogger(__name__)
 
 
@@ -474,6 +476,8 @@ class AppManager:
             env = {**env, app.manifest.home.url_env: hub_url}
         if app.manifest.acts_for_people:
             env = {**env, app.manifest.acts_for_people.url_env: hub_url}
+        if app.manifest.identity_env and HUB_URL_ENV not in env:
+            env = {**env, HUB_URL_ENV: hub_url}
         if self.settings.tz and "TZ" not in env:
             return {"TZ": self.settings.tz, **env}
         return env
@@ -1092,18 +1096,24 @@ class AppManager:
             raise AppError(f"{app.manifest.name} doesn't take hub accounts yet. Update it.")
         return access_token(secret, app.id, user_id, username, role)
 
-    async def account_deleted(self, user_id: str, username: str) -> dict[str, str]:
-        """Tell every installed app that takes hub accounts that this account is gone, so it
-        signs the person out and removes what it keeps for them (``account-deleted`` event,
-        ``POST /api/auth/hub/account-deleted``). Returns {app id: what happened}."""
+    def identity_secret(self, app_id: str) -> str | None:
+        """The hub secret of an installed app that takes hub accounts."""
+        app = self.store.apps().get(app_id)
+        name = app.manifest.identity_env if app else None
+        return (app.env.get(name) or None) if app and name else None
+
+    async def _account_event(self, kind: str, label: str, user_id: str, username: str,
+                             extra=lambda app: {}) -> dict[str, str]:  # fmt: skip
+        """Send one account event to every installed app that takes hub accounts
+        (``POST /api/auth/hub/<kind>``). Returns {app id: what happened}."""
         results: dict[str, str] = {}
         for app in self.store.apps().values():
             name = app.manifest.identity_env
             secret = app.env.get(name) if name else None
             if not secret or self.http is None:
                 continue
-            token = event_token(secret, app.id, "account-deleted", user_id, username)
-            url = f"http://{app.id}:{app.manifest.port}/api/auth/hub/account-deleted"
+            token = event_token(secret, app.id, kind, user_id, username, **extra(app))
+            url = f"http://{app.id}:{app.manifest.port}/api/auth/hub/{kind}"
             try:
                 resp = await self.http.post(url, json={"token": token}, timeout=15)
                 if resp.status_code == 404:
@@ -1114,12 +1124,32 @@ class AppManager:
                     results[app.id] = "done"
             except httpx.HTTPError as exc:
                 results[app.id] = f"couldn't be reached ({exc.__class__.__name__})"
-            self.record(app.id, "account removed", f"{username}: {results[app.id]}")
+            self.record(app.id, label, f"{username}: {results[app.id]}")
         return results
+
+    async def account_deleted(self, user_id: str, username: str) -> dict[str, str]:
+        """Tell every installed app that takes hub accounts that this account is gone, so it
+        signs the person out and removes what it keeps for them (``account-deleted`` event,
+        ``POST /api/auth/hub/account-deleted``). Returns {app id: what happened}."""
+        return await self._account_event("account-deleted", "account removed", user_id, username)
+
+    async def account_changed(self, user: dict, sign_out: bool = False) -> dict[str, str]:
+        """Tell every installed app that takes hub accounts the person's role there now
+        (``account-changed``, AMY-199), so sessions already open run with it from the next
+        request. ``sign_out`` (a password reset) ends their sessions in the apps too."""
+        roles = user.get("app_roles") or {}
+        return await self._account_event(
+            "account-changed", "account changed", user["id"], user["username"],
+            lambda app: {"role": roles.get(app.id, user["role"]), "sign_out": sign_out},
+        )  # fmt: skip
 
     def tell_apps_account_deleted(self, user_id: str, username: str) -> None:
         """``account_deleted`` in the background, so deleting an account doesn't wait on apps."""
         self._spawn(self.account_deleted(user_id, username))
+
+    def tell_apps_account_changed(self, user: dict, sign_out: bool = False) -> None:
+        """``account_changed`` in the background."""
+        self._spawn(self.account_changed(user, sign_out))
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

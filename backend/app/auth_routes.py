@@ -252,6 +252,10 @@ async def edit_user(
         audit.record(actor.username, user_id, after["username"], "role", f"{was} → {now}")
     if body.password is not None:
         audit.record(actor.username, user_id, after["username"], "password", "Password reset")
+    if was != now or body.password is not None:
+        request.app.state.apps.tell_apps_account_changed(
+            {**after, "id": user_id}, sign_out=body.password is not None
+        )
     return after
 
 

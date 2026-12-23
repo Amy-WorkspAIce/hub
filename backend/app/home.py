@@ -27,6 +27,7 @@ from app.apps import AppError
 from app.auth import MIN_PASSWORD, ROLES, Accounts, User, require_admin, verify_password
 from app.auth_routes import known_apps
 from app.docker import DockerError
+from app.identity import read_app_call
 from app.store import Store
 
 MODES = ("off", "invite", "open")
@@ -320,6 +321,47 @@ async def person_token(
     except AppError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"access": token, "expires_in": 300}
+
+
+def calling_app(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)
+) -> str:
+    """An installed app that takes hub accounts, with a token signed by its hub secret."""
+    apps = request.app.state.apps
+    app_id = read_app_call(credentials.credentials, apps.identity_secret) if credentials else None
+    if app_id is None:
+        raise HTTPException(401, "Only apps that take hub accounts can call this.")
+    return app_id
+
+
+DIRECTORY_MAX = 50
+
+
+@people.get("/directory")
+async def people_directory(
+    request: Request,
+    q: str = "",
+    limit: int = 20,
+    bots: bool = False,
+    caller: str = Depends(calling_app),
+) -> dict:
+    """Accounts that can use the calling app, for name boxes that suggest as you type
+    (AMY-159): ``[{username, role: "admin" | "member" | "bot"}]``, matching ``q`` anywhere in
+    the username, case-insensitive, names starting with ``q`` first. Bots only with
+    ``bots=true``, and only those given access to that app."""
+    needle = q.strip().lstrip("@").lower()[:64]
+    limit = max(1, min(limit, DIRECTORY_MAX))
+    found = [
+        {"username": u["username"], "role": Accounts.role_in(u, caller)}
+        for u in request.app.state.accounts.list()
+    ]
+    if bots:
+        for a in request.app.state.service_accounts.list()["accounts"]:
+            if any(v.get("id") == caller for v in a.get("apps") or []):
+                found.append({"username": a["name"], "role": "bot"})
+    hits = [p for p in found if needle in p["username"].lower()]
+    hits.sort(key=lambda p: (not p["username"].lower().startswith(needle), p["username"].lower()))
+    return {"people": hits[:limit], "total": len(hits)}
 
 
 def _home_info(request: Request) -> dict | None:

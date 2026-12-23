@@ -243,9 +243,9 @@ class FakeGitHub:
             auth = request.headers.get("Authorization")
             self.connector_calls.append((request.method, path.rsplit("/", 1)[1], body, auth))
             return httpx.Response(204 if request.method == "DELETE" else 200, json=body)
-        if path == "/api/auth/hub/account-deleted":
+        if path in ("/api/auth/hub/account-deleted", "/api/auth/hub/account-changed"):
             self.account_events.append((host, json.loads(request.content)["token"]))
-            return httpx.Response(200, json={"forgotten": True})
+            return httpx.Response(200, json={"ok": True})
         if "/api/service-keys/hub/" in path and host != "api.github.com":
             body = json.loads(request.content) if request.content else None
             auth = request.headers.get("Authorization")
