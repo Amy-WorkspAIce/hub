@@ -267,6 +267,7 @@ async def home_apps(request: Request, user_id: str) -> dict:
             "accounts": manager.uses_identity(a.id),
             "files": m.files if manager.uses_identity(a.id) else None,
             "search": m.search if manager.uses_identity(a.id) else None,
+            "myday": m.myday if manager.uses_identity(a.id) else None,
         })  # fmt: skip
     return {
         "user": me,
