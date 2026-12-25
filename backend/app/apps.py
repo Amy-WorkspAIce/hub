@@ -7,11 +7,13 @@ gets the provider's URL and key in its environment. Nothing to copy between apps
 """
 
 import asyncio
+import contextlib
 import hmac
 import logging
 import secrets
 import socket
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -50,6 +52,14 @@ FRONTEND_DIR = "/app/custom"
 LABEL = "amy.hub.app"
 
 
+def _span(seconds: float) -> str:
+    if seconds >= 3600:
+        hours = round(seconds / 3600)
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    minutes = max(1, round(seconds / 60))
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
 def new_key() -> str:
     return "amy-" + secrets.token_urlsafe(32)
 
@@ -76,6 +86,10 @@ class Job:
     error: str | None = None
     warning: str | None = None
     started_at: float = field(default_factory=time.time)
+    waiting: Callable[[], str] | None = field(default=None, repr=False)
+
+    def shown_phase(self) -> str:
+        return self.phase + (self.waiting() if self.waiting else "")
 
 
 @dataclass
@@ -112,6 +126,11 @@ class AppManager:
         self.watch_errors: dict[str, str] = {}
         self.removing: set[str] = set()
         self.hub_name: str | None = None
+        self._slots = {
+            "download": asyncio.Semaphore(self.DOWNLOADS_AT_ONCE),
+            "restart": asyncio.Semaphore(self.RESTARTS_AT_ONCE),
+        }
+        self._busy: dict[str, dict[str, Job]] = {"download": {}, "restart": {}}
 
     HISTORY_KEEP = 300
 
@@ -409,7 +428,8 @@ class AppManager:
 
     async def _install(self, app: InstalledApp, job: Job) -> None:
         try:
-            await self._pull(app, job)
+            async with self._slot("download", app.id, job):
+                await self._pull(app, job)
             job.phase = "Creating container"
             await self.docker.ensure_network(self.settings.network)
             await self._create(app, job)
@@ -426,14 +446,75 @@ class AppManager:
         finally:
             job.done = True
 
+    PULL_STALL = 600.0
+    PULL_LIMIT = 3 * 3600.0
+    PULL_CHECK = 5.0
+    RESTART_LIMIT = 600.0
+
     async def _pull(self, app: InstalledApp, job: Job) -> None:
+        """Download the app's image. It's given up if nothing new arrives for ``PULL_STALL``
+        seconds, or it takes longer than ``PULL_LIMIT``; the app keeps its old image."""
         variant = app.manifest.variant(app.variant)
         job.phase = f"Downloading {app.manifest.image}:{variant.tag}"
+        started = time.monotonic()
+        moved = [started, -1]
 
         def progress(status: str, completed: int, total: int) -> None:
             job.completed, job.total = completed, total
+            if completed != moved[1]:
+                moved[:] = [time.monotonic(), completed]
 
-        await self.docker.pull(app.manifest.image, variant.tag, self._registry_auth(app), progress)
+        pull = asyncio.ensure_future(
+            self.docker.pull(app.manifest.image, variant.tag, self._registry_auth(app), progress)
+        )
+        try:
+            while not pull.done():
+                await asyncio.wait({pull}, timeout=self.PULL_CHECK)
+                if pull.done():
+                    break
+                now = time.monotonic()
+                if now - moved[0] > self.PULL_STALL:
+                    raise AppError(
+                        f"The download stalled: nothing new arrived for {_span(self.PULL_STALL)}"
+                    )
+                if now - started > self.PULL_LIMIT:
+                    raise AppError(f"The download took longer than {_span(self.PULL_LIMIT)}")
+            pull.result()
+        finally:
+            if not pull.done():
+                pull.cancel()
+                await asyncio.gather(pull, return_exceptions=True)
+
+    @contextlib.asynccontextmanager
+    async def _slot(self, kind: str, app_id: str, job: Job):
+        """Take one of the few download or restart slots. While it waits, the row says what
+        it's waiting for (and how far those downloads are)."""
+        slots = self._slots[kind]
+        if slots.locked():
+            waits = (
+                "Waiting to download" if kind == "download" else "Downloaded, waiting to restart"
+            )
+            job.phase = waits
+            job.waiting = lambda: self._behind(kind)
+        async with slots:
+            job.waiting = None
+            self._busy[kind][app_id] = job
+            try:
+                yield
+            finally:
+                self._busy[kind].pop(app_id, None)
+
+    def _behind(self, kind: str) -> str:
+        busy = self._busy[kind]
+        if not busy:
+            return ""
+        if kind == "download":
+            names = [
+                f"{a} {round(j.completed * 100 / j.total)}%" if j.total else a
+                for a, j in busy.items()
+            ]
+            return f" (after {', '.join(names)})"
+        return f" (after {', '.join(busy)} restarting)"
 
     def _registry_auth(self, app: InstalledApp) -> dict | None:
         """GHCR credentials from the GitHub token, so private apps' images can be pulled."""
@@ -635,15 +716,26 @@ class AppManager:
         A newer manifest (from the catalog) is adopted, keeping existing keys and values."""
         app, job = await self._prepare_update(app_id, manifest)
 
-        async def run() -> None:
-            try:
-                if await self._download(app, job):
-                    await self._swap(app, job)
-            finally:
-                job.done = True
-
-        self._spawn(run())
+        self._spawn(self._run_update(app, job))
         return job
+
+    async def _run_update(self, app: InstalledApp, job: Job) -> bool:
+        """Download, then restart as soon as a restart slot is free. Apps don't wait for
+        each other: one that uses a service another app is updating restarts against the
+        running version and is connected again when that one is back."""
+        try:
+            async with self._slot("download", app.id, job):
+                ok = await self._download(app, job)
+            if not ok:
+                return False
+            async with self._slot("restart", app.id, job):
+                return await self._swap(app, job)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Updating %s failed", app.id)
+            job.error = job.error or str(exc)
+            return False
+        finally:
+            job.done = True
 
     async def _prepare_update(
         self, app_id: str, manifest: AppManifest | None, job: Job | None = None
@@ -676,7 +768,7 @@ class AppManager:
         """The first half of an update: fetch the new image while the app keeps running."""
         try:
             await self._pull(app, job)
-            job.phase = "Downloaded, waiting to restart"
+            job.phase = "Downloaded"
             job.completed = job.total
             return True
         except (DockerError, AppError) as exc:
@@ -689,13 +781,17 @@ class AppManager:
         fails part-way, the app is put back so it keeps running."""
         try:
             self._connect_to_providers(app)
-            job.phase = "Recreating container"
-            await self.docker.ensure_network(self.settings.network)
-            self.expect(app.id, "update")
-            await self.docker.remove(self.container(app.id))
-            await self._create(app, job)
-            self.store.save_app(app)
-            await self.docker.start(self.container(app.id))
+            job.phase = "Restarting"
+            try:
+                async with asyncio.timeout(self.RESTART_LIMIT):
+                    await self.docker.ensure_network(self.settings.network)
+                    self.expect(app.id, "update")
+                    await self.docker.remove(self.container(app.id))
+                    await self._create(app, job)
+                    self.store.save_app(app)
+                    await self.docker.start(self.container(app.id))
+            except TimeoutError:
+                raise AppError(f"Restarting took longer than {_span(self.RESTART_LIMIT)}") from None
             await self._wire_dependents(app, job)
             job.phase = "Updated"
             self.record(app.id, "updated", f"Updated to the latest {app.manifest.image} image")
@@ -785,20 +881,12 @@ class AppManager:
     DOWNLOADS_AT_ONCE = 3
     RESTARTS_AT_ONCE = 3
 
-    def restart_order(self, app_ids: list[str]) -> list[list[str]]:
-        """Waves of apps to restart: apps that provide a service other apps use (the AI
-        Platform) come first, each on its own, so the apps that use it restart against the
-        new version; the rest follow together."""
-        apps = self.store.apps()
-        providers = [a for a in app_ids if a in apps and apps[a].manifest.provides]
-        rest = [a for a in app_ids if a not in providers]
-        return [[a] for a in providers] + ([rest] if rest else [])
-
     async def update_all(self, manifests: dict[str, AppManifest | None]) -> list[str]:
-        """Update several apps together. All new images are downloaded first, a few at a time,
-        while every app keeps running; then the apps are restarted, apps that provide a service
-        first. An app whose download or restart fails is reported and left running on its old
-        version; the others carry on. Returns the app ids queued."""
+        """Update several apps together. Each app restarts as soon as its own new image is
+        downloaded (a few downloads and restarts at a time), while the rest keep running. An
+        app whose download or restart fails, or whose download stalls, stays on its old version;
+        the others carry on. Apps that use a service connect to its new version once it's back.
+        Returns the app ids queued."""
         queued = [a for a in manifests if not (self.jobs.get(a) and not self.jobs[a].done)]
         prepared: dict[str, tuple[InstalledApp, Job]] = {}
         for app_id in list(queued):
@@ -809,35 +897,17 @@ class AppManager:
                 self.jobs[app_id] = Job(app_id, "update", done=True, error=str(exc))
         if len(prepared) > 1:
             self.record("hub", "update all", f"Updating {', '.join(prepared)}")
-        downloads = asyncio.Semaphore(self.DOWNLOADS_AT_ONCE)
-        restarts = asyncio.Semaphore(self.RESTARTS_AT_ONCE)
-
-        async def download(app_id: str) -> bool:
-            app, job = prepared[app_id]
-            async with downloads:
-                ok = await self._download(app, job)
-            if not ok:
-                job.done = True
-            return ok
-
-        async def swap(app_id: str) -> None:
-            app, job = prepared[app_id]
-            async with restarts:
-                try:
-                    await self._swap(app, job)
-                finally:
-                    job.done = True
 
         async def run() -> None:
             ids = list(prepared)
-            results = await asyncio.gather(*(download(a) for a in ids), return_exceptions=True)
-            ready = [a for a, ok in zip(ids, results, strict=True) if ok is True]
-            for a, ok in zip(ids, results, strict=True):
-                if isinstance(ok, BaseException):
-                    _, job = prepared[a]
-                    job.error, job.done = str(ok), True
-            for wave in self.restart_order(ready):
-                await asyncio.gather(*(swap(a) for a in wave), return_exceptions=True)
+            await asyncio.gather(*(self._run_update(*prepared[a]) for a in ids))
+            for a in ids:
+                app, job = prepared[a]
+                if app.manifest.provides and not job.error:
+                    try:
+                        await self.wire_dependents(app)
+                    except Exception:  # noqa: BLE001
+                        log.exception("Couldn't connect other apps to %s", a)
             failed = [a for a in ids if prepared[a][1].error]
             if len(ids) > 1:
                 done = [a for a in ids if a not in failed]

@@ -489,34 +489,123 @@ def _wait_all(apps, ids):
     raise AssertionError("updates didn't finish")
 
 
-def test_update_all_downloads_first_then_restarts_providers_first(client, docker, github):
+def _wait_for(check, what):
+    for _ in range(400):
+        if check():
+            return
+        time.sleep(0.05)
+    raise AssertionError(what)
+
+
+def test_update_all_restarts_each_app_as_soon_as_it_is_downloaded(client, docker, github):
     apps = _install_two(client)
-    events: list[str] = []
-    pull, create = apps.docker.pull, apps.docker.create
+    release = {"ai": False}
+    pull = apps.docker.pull
 
-    async def spy_pull(image, *args, **kwargs):
-        events.append(f"pull {image}")
-        return await pull(image, *args, **kwargs)
+    async def slow_ai(image, tag, auth=None, on_progress=None):
+        import asyncio
 
-    async def spy_create(name, *args, **kwargs):
-        events.append(f"create {name}")
-        return await create(name, *args, **kwargs)
+        if "ai-platform" in image:
+            done = 0
+            while not release["ai"]:
+                done += 1
+                if on_progress:
+                    on_progress("Downloading", done, 1000)
+                await asyncio.sleep(0.02)
+        return await pull(image, tag, auth, on_progress)
 
-    apps.docker.pull, apps.docker.create = spy_pull, spy_create
+    apps.docker.pull = slow_ai
     queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
     assert sorted(queued) == ["ai-platform", "tavern"]
+    _wait_for(lambda: apps.jobs["tavern"].done, "tavern waited for the AI Platform")
+    assert apps.jobs["tavern"].phase == "Updated" and apps.jobs["tavern"].error is None
+    assert not apps.jobs["ai-platform"].done
+    assert apps.jobs["ai-platform"].phase.startswith("Downloading")
+    release["ai"] = True
     _wait_all(apps, queued)
     assert all(apps.jobs[a].error is None for a in queued)
-    assert all(apps.jobs[a].phase == "Updated" for a in queued)
-    pulls = [i for i, e in enumerate(events) if e.startswith("pull")]
-    creates = [e for e in events if e.startswith("create")]
-    assert len(pulls) == 2
-    assert max(pulls) < events.index(creates[0])
-    assert creates[0] == "create amy-ai-platform"
-    assert apps.restart_order(["tavern", "ai-platform"]) == [["ai-platform"], ["tavern"]]
+    assert apps.jobs["ai-platform"].phase == "Updated"
+    assert docker.containers["amy-tavern"]["state"] == "running"
     kinds = [e["kind"] for e in apps.history("hub")]
-    assert "update all" in kinds and "update all finished" in kinds
+    assert kinds.count("update all") == 1 and kinds.count("update all finished") == 1
     assert client.post("/api/apps/update-all", headers=AUTH).json()["queued"] == []
+
+
+def test_waiting_rows_say_what_they_wait_for(client, docker, github):
+    import asyncio
+
+    apps = _install_two(client)
+    apps._slots["download"] = asyncio.Semaphore(1)
+    release = {"ai": False}
+    pull = apps.docker.pull
+
+    async def slow_ai(image, tag, auth=None, on_progress=None):
+        if "ai-platform" in image:
+            while not release["ai"]:
+                if on_progress:
+                    on_progress("Downloading", 250, 1000)
+                await asyncio.sleep(0.02)
+        return await pull(image, tag, auth, on_progress)
+
+    apps.docker.pull = slow_ai
+    queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
+    assert queued == ["ai-platform", "tavern"]
+
+    def row(app_id):
+        listed = client.get("/api/apps", headers=AUTH).json()
+        items = listed["apps"] if isinstance(listed, dict) else listed
+        return next(a for a in items if a["id"] == app_id)["job"]
+
+    _wait_for(lambda: "25%" in row("tavern")["phase"], "tavern didn't say what it waits for")
+    assert row("tavern")["phase"] == "Waiting to download (after ai-platform 25%)"
+    release["ai"] = True
+    _wait_all(apps, queued)
+    assert row("tavern")["phase"] == "Updated"
+
+
+def test_a_stalled_download_fails_alone(client, docker, github):
+    import asyncio
+
+    apps = _install_two(client)
+    apps.PULL_STALL, apps.PULL_CHECK = 0.3, 0.05
+    pull = apps.docker.pull
+
+    async def stuck(image, tag, auth=None, on_progress=None):
+        if "tavern" in image:
+            if on_progress:
+                on_progress("Downloading", 10, 1000)
+            await asyncio.sleep(3600)
+        return await pull(image, tag, auth, on_progress)
+
+    apps.docker.pull = stuck
+    queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
+    _wait_all(apps, queued)
+    assert "stalled" in apps.jobs["tavern"].error
+    assert apps.jobs["ai-platform"].error is None and apps.jobs["ai-platform"].phase == "Updated"
+    assert docker.containers["amy-tavern"]["state"] == "running"
+    finished = [e for e in apps.history("hub") if e["kind"] == "update all finished"][-1]
+    assert finished["detail"] == "Updated ai-platform; failed: tavern"
+
+
+def test_update_all_keeps_going_when_one_restart_fails(client, docker, github):
+    apps = _install_two(client)
+    create = apps.docker.create
+    broken = {"once": True}
+
+    async def flaky(name, *args, **kwargs):
+        if name == "amy-tavern" and broken["once"]:
+            broken["once"] = False
+            raise DockerError("no space left on device")
+        return await create(name, *args, **kwargs)
+
+    apps.docker.create = flaky
+    queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
+    _wait_all(apps, queued)
+    assert apps.jobs["tavern"].error and "restored" in apps.jobs["tavern"].warning
+    assert apps.jobs["ai-platform"].error is None
+    assert docker.containers["amy-tavern"]["state"] == "running"
+    finished = [e for e in apps.history("hub") if e["kind"] == "update all finished"][-1]
+    assert "failed: tavern" in finished["detail"]
 
 
 def test_update_all_keeps_going_when_one_download_fails(client, docker, github):

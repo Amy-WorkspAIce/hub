@@ -53,7 +53,7 @@ def _job(job: Job | None) -> dict | None:
         return None
     return {
         "action": job.action,
-        "phase": job.phase,
+        "phase": job.shown_phase(),
         "completed": job.completed,
         "total": job.total,
         "done": job.done,

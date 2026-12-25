@@ -29,9 +29,14 @@ pick as their own containers, connects them to each other, and keeps them update
   changes**; it's admin-only, apart from the app history service accounts can read.
 - **Update alerts:** the hub checks GitHub's registry for newer images of each installed app
   (on start, every 6 hours, or on demand) and badges the ones with an update. **Update all**
-  downloads the new images three at a time while every app keeps running, then restarts them:
-  apps that provide a service (the AI Platform) first, the rest together. An app whose download
-  or restart fails stays on its old version and the others carry on.
+  downloads the new images three at a time while every app keeps running, and each app restarts
+  as soon as its own download is done (three restarts at a time); no app waits for a slow one.
+  An app that uses a service another app is updating (the AI Platform) restarts right away and
+  is connected to the new version when that one is back. A download that gets nothing new for
+  10 minutes, or takes over 3 hours, is given up; a restart over 10 minutes fails. An app whose
+  download or restart fails stays on its old version and the others carry on. Single updates and
+  installs follow the same rules and share the same download and restart slots; a row that's
+  waiting says what for, e.g. "Waiting to download (after ai-platform 24%)".
 - **Self-healing:** every minute the hub checks its apps. One whose start failed (e.g. the GPU
   wasn't ready at boot) is started; one whose container disappeared (e.g. an update cut short)
   is recreated from its saved settings, with its data intact. A failed update restores the app
