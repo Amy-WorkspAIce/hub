@@ -26,7 +26,7 @@ def install_home(client, docker, github):
     github.manifests["Amy-WorkspAIce/tavern"] = {
         **TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET",
         "files": "/api/files", "search": "/api/search",
-        "myday": "/api/my-day"}  # fmt: skip
+        "myday": "/api/my-day", "forms": "/api/forms/menu"}  # fmt: skip
     client.get("/api/catalog?refresh=true", headers=AUTH)
     for app_id in ("ai-platform", "tavern", "home"):
         body = {"id": app_id, "variant": "slim"} if app_id == "ai-platform" else {"id": app_id}
@@ -100,6 +100,7 @@ def test_home_api(client, docker, github):
     assert apps["tavern"]["files"] == "/api/files" and apps["tavern"]["accounts"] is True
     assert apps["tavern"]["search"] == "/api/search" and apps["ai-platform"]["search"] is None
     assert apps["tavern"]["myday"] == "/api/my-day" and apps["ai-platform"]["myday"] is None
+    assert apps["tavern"]["forms"] == "/api/forms/menu" and apps["ai-platform"]["forms"] is None
     assert apps["tavern"]["internal_url"] == "http://tavern:8490"
     access = client.post("/api/home/tokens", headers=home,
                          json={"user_id": sam["id"], "app_id": "tavern", "kind": "access"}).json()["access"]  # fmt: skip
