@@ -411,6 +411,11 @@ def test_apps_that_serve_mcp_are_connected_to_the_ai_platform(tmp_path, client, 
     assert asyncio.run(apps.connect_apps()) is False
     github.ai_down = False
     assert asyncio.run(apps.connect_apps()) is True
+    assert asyncio.run(apps.connect_apps()) is True
+    assert "re-connected" not in [e["kind"] for e in _history(client, "docs")]
+    github.connectors.discard("docs")
+    assert asyncio.run(apps.connect_apps()) is True
+    assert _history(client, "docs")[0]["kind"] == "re-connected"
 
     client.delete("/api/apps/docs", headers=AUTH)
     assert github.connector_calls[-1][:2] == ("DELETE", "docs")
@@ -841,3 +846,68 @@ def test_the_hubs_own_log_and_history(client):
     assert "Something to find later" in logs
     events = client.get("/api/hub/history", headers=AUTH).json()["events"]
     assert events and events[-1]["kind"] == "started"
+
+
+def _history(client, app_id):
+    return client.get(f"/api/apps/{app_id}/history", headers=AUTH).json()["events"]
+
+
+def test_a_repair_waits_for_a_container_name_still_in_use(client, docker):
+    import asyncio
+
+    apps = client.app.state.apps
+    apps.CREATE_POLL = 0
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+
+    del docker.containers["amy-ai-platform"]
+    docker.create_conflicts, docker.removing = 1, 1
+    assert asyncio.run(apps.watch()) == ["ai-platform"]
+    assert docker.containers["amy-ai-platform"]["state"] == "running"
+    assert docker.containers["amy-ai-platform"]["config"]["Image"]
+    first = _history(client, "ai-platform")[0]
+    assert first["kind"] == "repaired" and "recreated" in first["detail"]
+
+
+def test_a_repair_keeps_a_container_that_came_back_running(client, docker):
+    import asyncio
+
+    apps = client.app.state.apps
+    apps.CREATE_POLL = 0
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+
+    del docker.containers["amy-ai-platform"]
+    docker.create_conflicts, docker.conflict_state = 1, "running"
+    assert asyncio.run(apps.watch()) == ["ai-platform"]
+    assert docker.containers["amy-ai-platform"]["config"] == {}
+    first = _history(client, "ai-platform")[0]
+    assert first["kind"] == "repaired" and "already running" in first["detail"]
+
+
+def test_an_update_retries_when_the_name_is_taken(client, docker):
+    apps = client.app.state.apps
+    apps.CREATE_POLL = 0
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+
+    docker.create_conflicts, docker.conflict_state = 1, "running"
+    assert client.post("/api/apps/ai-platform/update", headers=AUTH).status_code == 200
+    job = wait_job(client, "ai-platform")
+    assert not job.get("error"), job
+    assert docker.containers["amy-ai-platform"]["config"]["Image"]
+    assert docker.containers["amy-ai-platform"]["state"] == "running"
+
+
+def test_a_name_that_stays_taken_still_fails_after_the_wait(client, docker):
+    import asyncio
+
+    apps = client.app.state.apps
+    apps.CREATE_POLL, apps.CREATE_WAIT = 0, 0
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+
+    del docker.containers["amy-ai-platform"]
+    docker.create_conflicts = 5
+    asyncio.run(apps.watch())
+    assert _history(client, "ai-platform")[0]["kind"] == "repair failed"

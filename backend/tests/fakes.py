@@ -46,6 +46,9 @@ class FakeDocker:
         self.pull_error: str | None = None
         self.start_error: str | None = None
         self.create_failures = 0
+        self.create_conflicts = 0
+        self.conflict_state = "exited"
+        self.removing = 0
         self.repo_digests: dict[str, list[str]] = {}
         self.dangling: list[dict] = []
         self.images_removed: list[str] = []
@@ -103,6 +106,9 @@ class FakeDocker:
             return httpx.Response(200, json=out + self.foreign)
         if path == "/containers/create":
             name = request.url.params["name"]
+            if self.create_conflicts:
+                self.create_conflicts -= 1
+                self.containers[name] = {"config": {}, "state": self.conflict_state}
             if name in self.containers:
                 return httpx.Response(409, json={"message": "Conflict"})
             config = json.loads(request.content)
@@ -129,6 +135,9 @@ class FakeDocker:
             if method == "DELETE":
                 if c is None:
                     return httpx.Response(404, json={"message": "No such container"})
+                if self.removing:
+                    self.removing -= 1
+                    return httpx.Response(409, json={"message": "removal already in progress"})
                 del self.containers[name]
                 return httpx.Response(204)
             if c is None:
@@ -211,6 +220,7 @@ class FakeGitHub:
         self.ai_platforms: dict[str, str] = {}
         self.registry: dict[str, str] = {}
         self.connector_calls: list[tuple[str, str, dict | None, str | None]] = []
+        self.connectors: set[str] = set()
         self.ai_down = False
         self.service_calls: list[tuple[str, str, str, dict | None, str | None]] = []
         self.health_versions: dict[str, str] = {}
@@ -241,8 +251,14 @@ class FakeGitHub:
                 raise httpx.ConnectError("starting")
             body = json.loads(request.content) if request.content else None
             auth = request.headers.get("Authorization")
-            self.connector_calls.append((request.method, path.rsplit("/", 1)[1], body, auth))
-            return httpx.Response(204 if request.method == "DELETE" else 200, json=body)
+            app_id = path.rsplit("/", 1)[1]
+            self.connector_calls.append((request.method, app_id, body, auth))
+            if request.method == "DELETE":
+                self.connectors.discard(app_id)
+                return httpx.Response(204)
+            created = app_id not in self.connectors
+            self.connectors.add(app_id)
+            return httpx.Response(200, json={**(body or {}), "created": created})
         if path in ("/api/auth/hub/account-deleted", "/api/auth/hub/account-changed"):
             self.account_events.append((host, json.loads(request.content)["token"]))
             return httpx.Response(200, json={"ok": True})

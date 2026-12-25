@@ -118,6 +118,7 @@ class AppManager:
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task] = set()
         self.updates: dict[str, dict] = {}
+        self.linked: set[str] = set()
         self.revivals: dict[str, tuple[int, float]] = {}
         self.updates_checked_at: float = 0
         self.seen: dict[str, str] = {}
@@ -307,7 +308,26 @@ class AppManager:
                 return False
             if resp.status_code >= 400:
                 log.warning("The AI Platform didn't take %s: %s", app.id, resp.text[:200])
+                continue
+            self._note_linked(app.id, resp)
         return True
+
+    def _note_linked(self, app_id: str, resp: httpx.Response) -> None:
+        """Remember that the AI Platform has this app. If it says it had to add an app this hub
+        had already connected since it started, the AI Platform lost it: warn and record it
+        (AMY-127). AI Platforms older than 0.37 don't say, so nothing is recorded for them."""
+        try:
+            created = bool(resp.json().get("created"))
+        except (ValueError, AttributeError):
+            created = False
+        if created and app_id in self.linked:
+            log.warning("The AI Platform had lost %s; connected it again", app_id)
+            self.record(
+                app_id,
+                "re-connected",
+                "The AI Platform had lost this app's connection; the hub connected it again",
+            )
+        self.linked.add(app_id)
 
     def _connect_soon(self, app: InstalledApp) -> None:
         """After an app (re)starts: connect it, or everything if it's the AI Platform. Also
@@ -331,6 +351,7 @@ class AppManager:
         self._spawn(run())
 
     async def _disconnect(self, app: InstalledApp) -> None:
+        self.linked.discard(app.id)
         ai = self.service("ai")
         if not app.manifest.mcp or ai is None or self.http is None:
             return
@@ -442,7 +463,7 @@ class AppManager:
         except (DockerError, AppError) as exc:
             job.error = str(exc)
             self.expect(app.id, "its install failed")
-            await self.docker.remove(self.container(app.id))
+            await self._remove_container(self.container(app.id))
         finally:
             job.done = True
 
@@ -530,11 +551,45 @@ class AppManager:
             "serveraddress": "ghcr.io",
         }
 
-    async def _create(self, app: InstalledApp, job: Job) -> None:
+    CREATE_WAIT = 30.0
+    CREATE_POLL = 0.5
+
+    async def _create(self, app: InstalledApp, job: Job, keep_running: bool = False) -> bool:
+        """Make the app's container from its saved settings, removing any old one first. Used
+        by install, update, repair and re-wiring alike. If Docker still has the name (the old
+        container is still being removed, or something else just made it again), wait for it
+        to go, removing it again, and retry for up to ``CREATE_WAIT`` seconds (AMY-125). With
+        ``keep_running`` (repairs), a running container that came back meanwhile is kept:
+        returns False then, True when a new container was made."""
         name = self.container(app.id)
         self.expect(app.id, f"making its container again: {job.action}")
-        await self.docker.remove(name)
+        await self._remove_container(name)
         mode = await self.gpu_mode() if app.gpu else None
+        deadline = time.monotonic() + self.CREATE_WAIT
+        while True:
+            try:
+                await self._create_container(app, job, name, mode)
+                return True
+            except DockerError as exc:
+                if exc.status != 409 or time.monotonic() >= deadline:
+                    raise
+            info = await self.docker.inspect(name)
+            if keep_running and info and (info.get("State") or {}).get("Running"):
+                return False
+            await self._remove_container(name)
+            await asyncio.sleep(self.CREATE_POLL)
+
+    async def _remove_container(self, name: str) -> None:
+        """Force-remove a container; one that Docker is already removing counts as removed."""
+        try:
+            await self.docker.remove(name)
+        except DockerError as exc:
+            if exc.status != 409:
+                raise
+
+    async def _create_container(
+        self, app: InstalledApp, job: Job, name: str, mode: str | None
+    ) -> None:
         try:
             await self.docker.create(name, self.container_config(app, mode))
         except DockerError as exc:
@@ -685,19 +740,20 @@ class AppManager:
         try:
             await self.docker.ensure_network(self.settings.network)
             self.expect(app.id, f"repair: {why}")
-            await self.docker.remove(self.container(app.id))
             try:
-                await self._create(app, job)
+                made = await self._create(app, job, keep_running=True)
             except DockerError as exc:
                 if exc.status != 404:
                     raise
                 await self._pull(app, job)
-                await self._create(app, job)
-            await self.docker.start(self.container(app.id))
+                made = await self._create(app, job, keep_running=True)
+            if made:
+                await self.docker.start(self.container(app.id))
         except (DockerError, AppError) as exc:
             self.record(app.id, "repair failed", f"{why}; couldn't recreate it: {exc}")
             raise
-        self.record(app.id, "repaired", f"{why}; recreated its container")
+        detail = "recreated its container" if made else "it was already running again"
+        self.record(app.id, "repaired", f"{why}; {detail}")
         self._connect_soon(app)
 
     async def stop(self, app_id: str) -> None:
@@ -786,7 +842,6 @@ class AppManager:
                 async with asyncio.timeout(self.RESTART_LIMIT):
                     await self.docker.ensure_network(self.settings.network)
                     self.expect(app.id, "update")
-                    await self.docker.remove(self.container(app.id))
                     await self._create(app, job)
                     self.store.save_app(app)
                     await self.docker.start(self.container(app.id))
