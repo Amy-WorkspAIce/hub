@@ -157,6 +157,7 @@ button.update-ready { border-color: var(--solar); color: var(--solar); }
 .sa-row + .sa-row { border-top: 1px solid var(--line); }
 .sa-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .sa-apps { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.sa-notes { margin: var(--space-1) 0 0; padding-left: 1.1em; }
 .sa-form { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-3); }
 .sa-app-picks { display: flex; flex-direction: column; gap: var(--space-2); }
 .sa-pick { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }

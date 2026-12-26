@@ -177,6 +177,11 @@ export function ServiceAccountsView({ api, onError }: Props) {
                   </span>
                 ))}
               </div>
+              {a.apps.some((app) => app.sync?.notes?.length) && (
+                <ul className="sa-notes muted small">
+                  {a.apps.flatMap((app) => (app.sync?.notes ?? []).map((note) => <li key={`${app.id}:${note}`}>{note}</li>))}
+                </ul>
+              )}
               <div className="muted small">
                 {a.source === "request" ? "Requested, approved" : "Made"} by {a.created_by} · {new Date(a.created_at * 1000).toLocaleDateString()}
               </div>
@@ -323,7 +328,7 @@ function AccountForm({
                 />{" "}
                 {app.name}
               </label>
-              {grant && app.items && <ItemsGrant items={app.items} app={app.name} grant={grant} onChange={(g) => setGrant(app.id, g)} />}
+              {grant && app.items && <ItemsGrant items={app.items} app={app.name} scopes={app.scopes ?? []} grant={grant} onChange={(g) => setGrant(app.id, g)} />}
               {grant && !!app.scopes?.length && <ScopeGrant scopes={app.scopes} grant={grant} onChange={(g) => setGrant(app.id, g)} />}
               {grant && !app.scopes?.length && app.supported && (
                 <span className="muted small">This version of {app.name} has no scopes yet, so an account may do nothing there: update it first.</span>
@@ -415,10 +420,23 @@ function ScopeGrant({ scopes, grant, onChange }: { scopes: ScopeInfo[]; grant: R
 }
 
 /**
- * Items the grant names by key (Tasks projects, Docs spaces): {[items.key]: [KEYS], role}. The account may
- * create a named item that doesn't exist yet; left empty, access is set in the app.
+ * Items the grant names by key (Tasks projects, Docs spaces): {[items.key]: [KEYS], role}. As editor, the account may
+ * make a named item that doesn't exist yet, and only those, with the app's create scope or its admin scope (AMY-249);
+ * left empty, access is set in the app.
  */
-function ItemsGrant({ items, app, grant, onChange }: { items: GrantItems; app: string; grant: Record<string, unknown>; onChange: (g: Record<string, unknown>) => void }) {
+function ItemsGrant({
+  items,
+  app,
+  scopes,
+  grant,
+  onChange,
+}: {
+  items: GrantItems;
+  app: string;
+  scopes: ScopeInfo[];
+  grant: Record<string, unknown>;
+  onChange: (g: Record<string, unknown>) => void;
+}) {
   const named = Array.isArray(grant[items.key]) ? (grant[items.key] as string[]).join(", ") : "";
   const [text, setText] = useState(named);
   const role = (grant.role as string) || "editor";
@@ -441,8 +459,21 @@ function ItemsGrant({ items, app, grant, onChange }: { items: GrantItems; app: s
         <option value="editor">Editor</option>
         <option value="viewer">Viewer</option>
       </select>
+      {named && <span className="muted small">{makeHint(items, app, role, scopes, grant)}</span>}
     </span>
   );
+}
+
+/** What the account can make of the items it names, and what it still lacks for that (AMY-249). */
+function makeHint(items: GrantItems, app: string, role: string, scopes: ScopeInfo[], grant: Record<string, unknown>): string {
+  const what = items.label.toLowerCase();
+  if (role !== "editor") return `As viewer it can't make any of these ${what} that don't exist yet: choose Editor, or make them in ${app} yourself first.`;
+  const chosen = new Set(Array.isArray(grant.scopes) ? (grant.scopes as string[]) : []);
+  const admin = scopes.some((s) => manages(s) && chosen.has(s.id));
+  const need = items.create_scope ? scopes.find((s) => s.id === items.create_scope) : undefined;
+  if (!admin && need && !chosen.has(need.id))
+    return `To make any of these ${what} that don't exist yet, it also needs "${need.label}" (${need.id}). No admin right is needed.`;
+  return `Any of these ${what} that don't exist yet, it may make (only these, nothing else), shared with you.`;
 }
 
 function grantsLine(g: Record<string, unknown>): string {

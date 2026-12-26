@@ -294,3 +294,14 @@ def test_amy_129_new_grants_never_get_admin_by_default(hub, github):
 
     assert _granted("tasks", {"projects": ["AMY"], "role": "editor"}) == []
     assert _granted("hub", {}) == []
+
+
+def test_amy_249_a_manifest_says_what_making_a_granted_item_needs():
+    from app.manifest import GrantItems
+    from app.service_accounts import grant_items
+
+    items = GrantItems(key="projects", label="Projects", create_scope="tasks:write")
+    assert items.model_dump() == {"key": "projects", "label": "Projects",
+                                  "create_scope": "tasks:write"}  # fmt: skip
+    assert GrantItems(key="spaces", label="Spaces").create_scope is None
+    assert grant_items("tasks", None) == {"key": "projects", "label": "Projects"}

@@ -151,7 +151,10 @@ sponsor as editor (the install's owner if there is none), so nothing a bot makes
 from the person it works for. An app's manifest can say which items a grant names by key
 (`grant_items`: Tasks projects, Docs spaces), and the form shows a box for them per app; a bot
 may create a named item that doesn't exist yet only if its grant names it
-(`amy.py request --app docs:SBE:editor`).
+(`amy.py request --app docs:SBE:editor`). Since AMY-249 that needs no admin right: an editor
+grant with the app's `create_scope` (`grant_items.create_scope`: Tasks' "Change tasks", Docs'
+"Change pages") may make exactly the items it names, and the form says, next to the names,
+whether it can and what it still lacks. A viewer grant can't make them.
 
 The **hub** is one of the apps an account can be given, with scopes of its own: status, logs
 (anything that looks like a key blanked out), history, the catalog and settings to read, and

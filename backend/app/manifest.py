@@ -87,10 +87,12 @@ class FeatureInfo(BaseModel):
 class GrantItems(BaseModel):
     """Items a service account's grant can name by key in this app, like Tasks projects or
     Docs spaces (AMY-182): ``{"key": "spaces", "label": "Spaces"}``. The grant then holds
-    ``{"<key>": [KEYS], "role": "viewer" | "editor"}``."""
+    ``{"<key>": [KEYS], "role": "viewer" | "editor"}``. ``create_scope`` (AMY-249) is the scope an
+    editor grant needs to make a named item that doesn't exist yet, without the admin scope."""
 
     key: str = Field(pattern=r"^[a-z_]{2,20}$")
     label: str = Field(min_length=1, max_length=40)
+    create_scope: str | None = Field(default=None, max_length=60)
 
 
 class ScopeInfo(BaseModel):

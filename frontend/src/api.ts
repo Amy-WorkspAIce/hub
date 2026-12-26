@@ -158,7 +158,7 @@ export type Grants = Record<string, Record<string, unknown>>;
 export type ScopeInfo = { id: string; label: string; description: string; write: boolean; admin?: boolean };
 
 export type ServiceApp = { id: string; name: string; port: number | null; installed: boolean; supported: boolean; scopes?: ScopeInfo[]; items?: GrantItems | null };
-export type GrantItems = { key: string; label: string };
+export type GrantItems = { key: string; label: string; create_scope?: string | null };
 
 export type SyncState = { ok: boolean; error: string | null; at: number; notes?: string[] };
 
