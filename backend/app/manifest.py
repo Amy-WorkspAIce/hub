@@ -23,6 +23,8 @@ Example (the AI Platform)::
     }
 """
 
+import re
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SLUG = r"^[a-z0-9][a-z0-9-]{0,39}$"
@@ -57,6 +59,24 @@ class Requires(BaseModel):
     url_env: str = Field(pattern=ENV_NAME)
     key_env: str = Field(pattern=ENV_NAME)
     optional: bool = False
+
+
+class Uses(BaseModel):
+    """An outside service the app can use once an admin links it in the Admin Dashboard's
+    Linked services (AMY-252), e.g. Immich. ``env`` maps the service's fields to the app's
+    environment (``{"url": "AMY_IMMICH_URL"}``); the hub also lets the app reach the service's
+    host (``AMY_FETCH_ALLOW_HOSTS``), so nobody edits allow-lists by hand. ``why`` says what the
+    app does with it, shown next to the service."""
+
+    env: dict[str, str] = Field(default_factory=dict, max_length=10)
+    why: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def _env_names(self) -> "Uses":
+        for field, name in self.env.items():
+            if not re.match(r"^[a-z_]{1,30}$", field) or not re.match(ENV_NAME, name):
+                raise ValueError(f"uses.env {field!r}: {name!r} isn't a field and env name")
+        return self
 
 
 class HomeInfo(BaseModel):
@@ -127,6 +147,7 @@ class AppManifest(BaseModel):
     settings: list[Setting] = []
     provides: dict[str, Provides] = {}
     requires: dict[str, Requires] = {}
+    uses: dict[str, Uses] = {}
     key_env: str | None = Field(default=None, pattern=ENV_NAME)
     mcp: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     identity_env: str | None = Field(default=None, pattern=ENV_NAME)

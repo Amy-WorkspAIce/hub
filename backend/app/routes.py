@@ -89,6 +89,7 @@ async def catalog(request: Request, refresh: bool = False) -> dict:
         used = await manager.used_ports()
     except DockerError:
         used = set()
+    installing = {a for a, job in manager.jobs.items() if job.action == "install" and not job.done}
     apps = []
     for entry in cat.apps:
         m = entry.manifest
@@ -96,7 +97,8 @@ async def catalog(request: Request, refresh: bool = False) -> dict:
             {
                 "manifest": m.model_dump(mode="json", by_alias=True),
                 "source": entry.source.model_dump(),
-                "installed": m.id in installed,
+                "installed": m.id in installed or m.id in installing,
+                "installing": m.id in installing and m.id not in installed,
                 "suggested_port": await manager.suggest_port(m, used),
                 "missing_services": [
                     name

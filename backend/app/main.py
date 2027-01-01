@@ -21,6 +21,7 @@ from app import (
     backup_routes,
     gateway_routes,
     home,
+    linked_routes,
     routes,
     service_routes,
 )
@@ -86,6 +87,7 @@ def create_app(
     app.state.audit = Audit(app.state.store)
     app.state.appearance = Appearance(app.state.store, settings.data_dir)
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
+    app.state.apps.adopt_linked()
     app.state.service_accounts = ServiceAccounts(
         app.state.store, app.state.apps, app.state.accounts, app.state.audit
     )
@@ -108,6 +110,7 @@ def create_app(
     app.include_router(service_routes.admin)
     app.include_router(gateway_routes.public)
     app.include_router(gateway_routes.admin)
+    app.include_router(linked_routes.admin)
     app.include_router(backup_routes.admin)
     app.include_router(routes.status)
     app.include_router(routes.router)

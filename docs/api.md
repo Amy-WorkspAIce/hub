@@ -29,7 +29,7 @@ docs (OpenAPI) are at `/docs` on a running hub.
 |---|---|---|---|
 | GET | `/health` | anyone | `{status, version}`. |
 | GET | `/api/system` | member | Hub version, Docker and GPU status. |
-| GET | `/api/catalog` | admin | Apps you can install, found in the GitHub org (`?refresh=true` re-reads it). |
+| GET | `/api/catalog` | admin | Apps you can install, found in the GitHub org (`?refresh=true` re-reads it). Each has `installed` (also true while its install is running, worked out on every request) and `installing`. |
 | GET | `/api/apps` | member | Installed apps: state, ports, update available, `has_key`, `accounts`, settings (secrets masked). |
 | POST | `/api/apps` | admin | `{id, variant?, settings?, host_port?}`: install (202; follow progress in `/api/apps`). |
 | POST | `/api/apps/check-updates` | admin | Check every app for a newer image. |
@@ -51,6 +51,23 @@ docs (OpenAPI) are at `/docs` on a running hub.
 
 Themes, the suite name and logo, and custom CSS (`/api/theme`, `/api/account/theme`,
 `/api/settings/appearance`) are described in [customization.md](customization.md#api).
+
+## Linked services
+
+Outside services an admin links once for every app that uses them (AMY-252): Immich, a
+self-hosted ntfy, the Steam Web API and IGDB. Admins only; service accounts never reach these.
+
+| Method | Path | Who | |
+|---|---|---|---|
+| GET | `/api/linked-services` | admin | `{services: [{id, label, about, docs, linked, updated_at, all_apps, fields: [{id, label, secret, url, help, value, set}], apps: [{id, name, why, allowed}]}]}`. Secrets come back as `value: ""` with `set`. |
+| PUT | `/api/linked-services/{id}` | admin | `{values, apps}`: link or change it. A secret left empty keeps the saved one; `apps: null` lets every app that uses it, or a list of app ids. Addresses are cleaned; `localhost` and loopback addresses are refused (400) with the address to use instead. Remakes the containers of the apps that use it: `{services, restarted}`. |
+| DELETE | `/api/linked-services/{id}` | admin | Unlink it; the apps that used it restart without it. |
+| POST | `/api/linked-services/{id}/test` | admin | `{values}`: try it from the hub (Immich `/api/server/ping`, ntfy `/v1/health`, Steam and Twitch with the key): `{ok, message}`. Empty secrets use the saved ones. |
+
+An app declares what it uses in its manifest (`uses`, see [app-manifest.md](app-manifest.md)).
+When its container is made, it gets the values in the env names it asked for, and the service's
+host is added to its `AMY_FETCH_ALLOW_HOSTS`. Values an app was set up with before (e.g. Games'
+`AMY_STEAM_API_KEY`) move into Linked services at hub start or on the app's next update.
 
 ## HTTPS gateway
 

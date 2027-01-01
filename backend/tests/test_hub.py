@@ -112,6 +112,29 @@ def test_install_ai_platform_then_tavern_is_wired(client, docker, github):
     assert apps["services"]["ai"] == {"url": "http://ai-platform:8484", "source": "ai-platform"}
 
 
+def test_catalog_marks_an_app_installed_as_soon_as_its_install_starts(client, docker):
+    from app.apps import Job
+
+    def flags() -> dict:
+        cat = client.get("/api/catalog", headers=AUTH).json()
+        a = next(a for a in cat["apps"] if a["manifest"]["id"] == "ai-platform")
+        return {"installed": a["installed"], "installing": a["installing"]}
+
+    assert flags() == {"installed": False, "installing": False}
+    manager = client.app.state.apps
+    manager.jobs["ai-platform"] = Job("ai-platform", "install")
+    assert flags() == {"installed": True, "installing": True}
+    manager.jobs["ai-platform"].done, manager.jobs["ai-platform"].error = True, "pull failed"
+    assert flags() == {"installed": False, "installing": False}
+
+    del manager.jobs["ai-platform"]
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform"})
+    assert wait_job(client, "ai-platform")["error"] is None
+    assert flags() == {"installed": True, "installing": False}
+    assert client.delete("/api/apps/ai-platform", headers=AUTH).status_code < 300
+    assert flags() == {"installed": False, "installing": False}
+
+
 def test_ports_avoid_conflicts(make_client, docker):
     docker.foreign = [
         {"Names": ["/old-amy"], "Labels": {}, "State": "running", "Ports": [{"PublicPort": 8484}]}

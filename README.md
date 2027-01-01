@@ -161,6 +161,18 @@ The **hub** is one of the apps an account can be given, with scopes of its own: 
 managing apps or appearance to change. Accounts from before scopes keep what they could do:
 read status, history and logs here, and the reads the AI Platform allowed.
 
+## Linked services
+
+**Settings → Linked services** (v0.33, AMY-252) links services outside the suite once for every
+app that uses them, instead of inside each app: **Immich** (Directory's faces and photos), a
+self-hosted **ntfy** (Tasks, Calendar and Games alerts), the **Steam Web API** and **IGDB**
+(Games). Each has a **Test** button, tried from the hub, and a choice of which apps may use it.
+The hub passes the address or key to those apps and lets their safe fetch reach the address, so
+nobody edits `AMY_FETCH_ALLOW_HOSTS` by hand. Changing one restarts the apps that use it.
+
+Type the address the apps reach the service at, such as `http://192.168.1.10:2283`, never
+`localhost`: inside each container that means the container itself, not your server.
+
 ## HTTPS
 
 **Settings → HTTPS** (v0.11) serves the hub and every app over HTTPS, each on its own port (the

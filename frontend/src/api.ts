@@ -107,6 +107,13 @@ export class Api {
   saveGateway = (body: { enabled: boolean; lan_names: string[]; tailscale_name: string }) =>
     this.request<GatewayStatus>("/api/gateway", { method: "PUT", body: JSON.stringify(body) });
   restartGateway = () => this.request<GatewayStatus>("/api/gateway/restart", { method: "POST" });
+  linkedServices = () => this.request<{ services: LinkedService[] }>("/api/linked-services");
+  linkService = (id: string, body: { values: Record<string, string>; apps: string[] | null }) =>
+    this.request<{ services: LinkedService[]; restarted: string[] }>(`/api/linked-services/${id}`, { method: "PUT", body: JSON.stringify(body) });
+  unlinkService = (id: string) =>
+    this.request<{ services: LinkedService[]; restarted: string[] }>(`/api/linked-services/${id}`, { method: "DELETE" });
+  testService = (id: string, values: Record<string, string>) =>
+    this.request<{ ok: boolean; message: string }>(`/api/linked-services/${id}/test`, { method: "POST", body: JSON.stringify({ values }) });
   backups = () => this.request<BackupStatus>("/api/backups");
   saveBackups = (body: { enabled: boolean; hour: number; keep: number }) =>
     this.request<BackupStatus>("/api/backups", { method: "PUT", body: JSON.stringify(body) });
@@ -214,6 +221,7 @@ export type CatalogApp = {
   manifest: Manifest;
   source: { kind: "github" | "local"; repo: string | null; url: string | null; private: boolean };
   installed: boolean;
+  installing: boolean;
   suggested_port: number;
   missing_services: string[];
 };
@@ -382,4 +390,17 @@ export type Customization = {
   own_frontend: boolean;
   frontend_location: string;
   frontend_kind: "folder" | "volume";
+};
+
+export type LinkedField = { id: string; label: string; secret: boolean; url: boolean; help: string; value: string; set: boolean };
+export type LinkedService = {
+  id: string;
+  label: string;
+  about: string;
+  docs: string;
+  linked: boolean;
+  updated_at: number | null;
+  all_apps: boolean;
+  fields: LinkedField[];
+  apps: { id: string; name: string; why: string; allowed: boolean }[];
 };

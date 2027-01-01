@@ -113,8 +113,7 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
   if (!apps || (admin && !catalog)) return <div className="page"><p className="muted">Loading…</p></div>;
 
   const pending = apps.pending.filter((p) => !p.job.done || p.job.error);
-  const taken = new Set([...apps.apps.map((a) => a.id), ...pending.filter((p) => !p.job.error).map((p) => p.id)]);
-  const available = catalog ? catalog.apps.filter((a) => !a.installed && !taken.has(a.manifest.id)) : [];
+  const available = catalog ? catalog.apps.filter((a) => !a.installed) : [];
   const names = Object.fromEntries([
     ...apps.apps.map((a) => [a.id, a.name]),
     ...(catalog?.apps ?? []).map((a) => [a.manifest.id, a.manifest.name]),
@@ -278,7 +277,7 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
             try {
               await api.install(body);
               setInstalling(null);
-              await loadApps();
+              await Promise.all([loadApps(), loadCatalog()]);
             } catch (e) {
               onError(e);
             }

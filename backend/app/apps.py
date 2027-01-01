@@ -22,6 +22,7 @@ import httpx
 from app.config import Settings
 from app.docker import Docker, DockerError
 from app.identity import access_token, event_token, sign_in_token
+from app.linked import Linked
 from app.manifest import AppManifest
 from app.registry import RegistryError, remote_digest
 from app.store import InstalledApp, Store
@@ -119,6 +120,7 @@ class AppManager:
         self._tasks: set[asyncio.Task] = set()
         self.updates: dict[str, dict] = {}
         self.linked: set[str] = set()
+        self.outside = Linked(store)
         self.revivals: dict[str, tuple[int, float]] = {}
         self.updates_checked_at: float = 0
         self.seen: dict[str, str] = {}
@@ -442,6 +444,7 @@ class AppManager:
         )  # fmt: skip
         if manifest.https_port:
             app.https_host_port = free_from(manifest.https_port, used | {port})
+        self.adopt_linked({app.id: app})
         job = Job(manifest.id, "install")
         self.jobs[manifest.id] = job
         self._spawn(self._install(app, job))
@@ -614,6 +617,8 @@ class AppManager:
             env = {**env, app.manifest.acts_for_people.url_env: hub_url}
         if app.manifest.identity_env and HUB_URL_ENV not in env:
             env = {**env, HUB_URL_ENV: hub_url}
+        if app.manifest.uses:
+            env = {**env, **self.outside.env_for(app.manifest, app.id, env)}
         if self.settings.tz and "TZ" not in env:
             return {"TZ": self.settings.tz, **env}
         return env
@@ -802,6 +807,7 @@ class AppManager:
                 manifest = None
             else:
                 app.manifest = manifest
+        self.adopt_linked({app.id: app})
         if app.manifest.https_port and not app.https_host_port:
             used = await self.used_ports()
             app.https_host_port = free_from(app.manifest.https_port, used | {app.host_port})
@@ -917,6 +923,43 @@ class AppManager:
             )
             connected.append(app.id)
         return connected
+
+    def adopt_linked(self, apps: dict[str, InstalledApp] | None = None) -> None:
+        """Move outside-service settings apps were set up with into Linked services (AMY-252):
+        all installed apps (saved here), or the one being installed or updated (which its
+        install or update saves)."""
+        stored = apps is None
+        apps = self.store.apps() if apps is None else apps
+        for kind_id, app_id in self.outside.adopt(apps):
+            if stored:
+                self.store.save_app(apps[app_id])
+            self.record(app_id, "linked", f"Its {kind_id} settings moved to Linked services")
+
+    async def relink(self, kind_id: str) -> list[str]:
+        """After a linked service changed (AMY-252): make the containers of the apps that use
+        it again, so they get the new address or key. Data is kept, and an app that was stopped
+        stays stopped. Returns the ids of the apps that were restarted."""
+        done = []
+        for app in list(self.store.apps().values()):
+            if kind_id not in app.manifest.uses or app.id in self.removing:
+                continue
+            if app.id in self.jobs and not self.jobs[app.id].done:
+                continue
+            try:
+                info = await self.docker.inspect(self.container(app.id))
+                if info is None:
+                    continue
+                running = bool((info.get("State") or {}).get("Running"))
+                await self._create(app, Job(app.id, "link"))
+                if running:
+                    await self.docker.start(self.container(app.id))
+                    self._connect_soon(app)
+            except (DockerError, AppError) as exc:
+                self.record(app.id, "link failed", f"Couldn't pass on {kind_id}: {exc}")
+                continue
+            self.record(app.id, "linked", f"Got the {kind_id} linked service's new settings")
+            done.append(app.id)
+        return done
 
     async def _wire_dependents(self, provider: InstalledApp, job: Job) -> None:
         if not provider.manifest.provides:

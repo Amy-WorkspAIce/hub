@@ -205,6 +205,7 @@ class FakeGitHub:
     TOKEN = "ghp_valid_token_123"
 
     def __init__(self):
+        self.others: dict = {}
         self.repos = [
             {"full_name": "Amy-WorkspAIce/ai-platform", "private": False, "topics": ["amy-workspaice-app"],
              "default_branch": "main", "html_url": "https://github.com/Amy-WorkspAIce/ai-platform"},
@@ -236,6 +237,8 @@ class FakeGitHub:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         host, path = request.url.host, request.url.path
+        if host in self.others:
+            return self.others[host](request)
         if host == "ghcr.io":
             if path == "/token":
                 return httpx.Response(200, json={"token": "registry-token"})
