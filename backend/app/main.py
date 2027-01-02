@@ -22,6 +22,7 @@ from app import (
     gateway_routes,
     home,
     linked_routes,
+    notify_routes,
     routes,
     service_routes,
 )
@@ -35,6 +36,7 @@ from app.config import Settings, get_settings
 from app.docker import Docker
 from app.gateway import Gateway
 from app.home import Signup
+from app.notify import Deliveries
 from app.security import load_or_create_api_key
 from app.service_accounts import ServiceAccounts
 from app.store import Store
@@ -62,8 +64,9 @@ def create_app(
         follower = asyncio.create_task(app.state.apps.follow_docker_events())
         joiner = asyncio.create_task(_join_network(app))
         backer = asyncio.create_task(_back_up_daily(app))
+        courier = asyncio.create_task(app.state.deliveries.run())
         yield
-        for task in (checker, watcher, follower, joiner, backer):
+        for task in (checker, watcher, follower, joiner, backer, courier):
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -94,7 +97,16 @@ def create_app(
     )
     app.state.service_accounts.scope_older_grants()
     app.state.signup = Signup(app.state.store)
+    app.state.deliveries = Deliveries(
+        app.state.store,
+        app.state.accounts,
+        app.state.apps.outside,
+        None,
+        app.state.apps,
+        app.state.http,
+    )
     app.state.gateway = Gateway(settings, app.state.docker, app.state.store, app.state.apps)
+    app.state.deliveries.gateway = app.state.gateway
     app.state.backups = Backups(settings, app.state.store, app.state.apps)
     app.state.discovery = Discovery(
         app.state.http,
@@ -119,6 +131,8 @@ def create_app(
     app.include_router(auth_routes.public)
     app.include_router(home.home)
     app.include_router(home.people)
+    app.include_router(notify_routes.apps)
+    app.include_router(notify_routes.home)
     app.include_router(home.admin)
     app.include_router(auth_routes.users)
     app.include_router(appearance_routes.public)

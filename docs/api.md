@@ -69,6 +69,22 @@ When its container is made, it gets the values in the env names it asked for, an
 host is added to its `AMY_FETCH_ALLOW_HOSTS`. Values an app was set up with before (e.g. Games'
 `AMY_STEAM_API_KEY`) move into Linked services at hub start or on the app's next update.
 
+## Notifications
+
+One setting per person for the whole suite (AMY-261, ADR-0023). Apps keep their own
+notifications and serve them to Home's inbox (`amy_common.notify`, manifest `notifications`);
+the hub only sends new ones to the person's phone, the way they chose in Home.
+
+| Method | Path | Who | |
+|---|---|---|---|
+| POST | `/api/notify` | an app, with a token signed by its hub secret (`app-call`) | `{to, kind, title, body, link, importance: low \| normal \| high, group, legacy?: {ntfy_url, ntfy_token}}`. Sends it now, holds it for the end of quiet hours (not `high`) or the daily digest (apps set to digest, and `low` unless the person wants those now), or drops it (app turned off). `legacy` is the app's own old ntfy setting for the person: taken over if they set none here yet. `{handled, sent, held?: "quiet" \| "digest", reason?, moved}`; `handled: false` when no account has that username. |
+| GET | `/api/home/notify/{user_id}` | Home | `{ntfy_server: "ntfy.sh" \| "linked" \| "custom", ntfy_topic, ntfy_url, ntfy_token_set, sends_to, linked_server, browser, quiet_from, quiet_to, apps: {app: "digest" \| "off"}, less_urgent, digest_time, moved_from, waiting}` |
+| PUT | `/api/home/notify/{user_id}` | Home | Any of those fields (and `ntfy_token`); 400 with what's wrong. |
+| POST | `/api/home/notify/{user_id}/test` | Home | Sends a test push. |
+
+Pushes open the item through Home when the HTTPS gateway gives an address. Removing an account
+forgets its setting.
+
 ## HTTPS gateway
 
 | Method | Path | Who | |

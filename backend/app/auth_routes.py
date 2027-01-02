@@ -267,6 +267,7 @@ async def delete_user(request: Request, user_id: str, actor: User = Depends(requ
     try:
         _accounts(request).delete(user_id)
         request.app.state.appearance.forget(user_id)
+        request.app.state.deliveries.forget(user_id)
     except KeyError:
         raise HTTPException(404, "No such user") from None
     except ValueError as exc:

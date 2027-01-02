@@ -77,8 +77,8 @@ KINDS: dict[str, Kind] = {
         Kind(
             "ntfy",
             "ntfy server",
-            "A self-hosted ntfy for phone notifications. Apps that send ntfy pushes may reach "
-            "it; people still pick their own topic in each app. Not needed for ntfy.sh.",
+            "A self-hosted ntfy for phone notifications. Each person picks their own topic once, "
+            "in Home's Notifications, for the whole suite. Not needed for ntfy.sh.",
             (FieldInfo("url", "Address", url=True, help="For example http://<server>:8090."),),
             example_port=80,
             docs="https://ntfy.sh",
