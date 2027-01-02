@@ -228,6 +228,7 @@ class UserEdit(BaseModel):
     role: str | None = None
     password: str | None = Field(default=None, max_length=200)
     app_roles: dict[str, str] | None = None
+    email: str | None = Field(default=None, max_length=254)
 
 
 @users.patch("/{user_id}")
@@ -255,6 +256,8 @@ async def edit_user(
         after = accounts.update(
             user_id, role=body.role, password=body.password, app_roles=body.app_roles
         )
+        if body.email is not None:
+            after = accounts.set_email(user_id, body.email)
     except KeyError:
         raise HTTPException(404, "No such user") from None
     except ValueError as exc:

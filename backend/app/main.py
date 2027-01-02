@@ -23,6 +23,7 @@ from app import (
     home,
     linked_routes,
     links_routes,
+    mail_routes,
     notify_routes,
     personal_routes,
     routes,
@@ -39,6 +40,7 @@ from app.docker import Docker
 from app.gateway import Gateway
 from app.home import Signup
 from app.links import Links
+from app.mail import HubMail, PasswordResets
 from app.notify import Deliveries
 from app.personal import Devices, Preferences
 from app.security import load_or_create_api_key
@@ -69,8 +71,9 @@ def create_app(
         joiner = asyncio.create_task(_join_network(app))
         backer = asyncio.create_task(_back_up_daily(app))
         courier = asyncio.create_task(app.state.deliveries.run())
+        postman = asyncio.create_task(app.state.mail.run())
         yield
-        for task in (checker, watcher, follower, joiner, backer, courier):
+        for task in (checker, watcher, follower, joiner, backer, courier, postman):
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -122,6 +125,10 @@ def create_app(
     app.state.gateway = Gateway(settings, app.state.docker, app.state.store, app.state.apps)
     app.state.deliveries.gateway = app.state.gateway
     app.state.links = Links(app.state.store, app.state.apps, app.state.gateway, app.state.http)
+    app.state.mail = HubMail(app.state.store, app.state.apps.outside, app.state.apps,
+                             app.state.accounts, app.state.gateway, app.state.http)  # fmt: skip
+    app.state.resets = PasswordResets(app.state.store)
+    app.state.deliveries.mail = app.state.mail
     app.state.backups = Backups(settings, app.state.store, app.state.apps)
     app.state.discovery = Discovery(
         app.state.http,
@@ -150,6 +157,8 @@ def create_app(
     app.include_router(links_routes.router)
     app.include_router(notify_routes.home)
     app.include_router(personal_routes.home)
+    app.include_router(mail_routes.apps)
+    app.include_router(mail_routes.home)
     app.include_router(home.admin)
     app.include_router(auth_routes.users)
     app.include_router(appearance_routes.public)

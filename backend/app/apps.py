@@ -22,7 +22,7 @@ import httpx
 from app.config import Settings
 from app.docker import Docker, DockerError
 from app.identity import access_token, event_token, sign_in_token
-from app.linked import Linked
+from app.linked import KINDS, Linked
 from app.manifest import AppManifest
 from app.registry import RegistryError, remote_digest
 from app.store import InstalledApp, Store
@@ -955,6 +955,9 @@ class AppManager:
         done = []
         for app in list(self.store.apps().values()):
             if kind_id not in app.manifest.uses or app.id in self.removing:
+                continue
+            kind = KINDS.get(kind_id)
+            if not app.manifest.uses[kind_id].env and not (kind and kind.url_field):
                 continue
             if app.id in self.jobs and not self.jobs[app.id].done:
                 continue

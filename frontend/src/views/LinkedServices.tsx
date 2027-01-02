@@ -64,7 +64,9 @@ function LinkForm({
   onError: (e: unknown) => void;
   onSaved: (services: LinkedService[]) => void;
 }) {
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(service.fields.map((f) => [f.id, f.value])));
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(service.fields.map((f) => [f.id, f.value || (f.choices?.length ? f.choices[0] : "")])),
+  );
   const [allApps, setAllApps] = useState(service.all_apps);
   const [allowed, setAllowed] = useState<Set<string>>(() => new Set(service.apps.filter((a) => a.allowed).map((a) => a.id)));
   const [busy, setBusy] = useState(false);
@@ -134,13 +136,24 @@ function LinkForm({
       {service.fields.map((f) => (
         <label key={f.id} className="small">
           {f.label}
-          <input
-            type={f.secret ? "password" : "text"}
-            autoComplete="off"
-            placeholder={f.secret && f.set ? "Saved. Leave empty to keep it." : f.url ? "http://192.168.1.10:2283" : ""}
-            value={values[f.id] ?? ""}
-            onChange={(e) => setValues({ ...values, [f.id]: e.target.value })}
-          />
+          {f.required === false && <span className="muted"> (optional)</span>}
+          {f.choices && f.choices.length > 0 ? (
+            <select value={values[f.id] || f.choices[0]} onChange={(e) => setValues({ ...values, [f.id]: e.target.value })}>
+              {f.choices.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type={f.secret ? "password" : "text"}
+              autoComplete="off"
+              placeholder={f.secret && f.set ? "Saved. Leave empty to keep it." : f.placeholder || (f.url ? "http://192.168.1.10:2283" : "")}
+              value={values[f.id] ?? ""}
+              onChange={(e) => setValues({ ...values, [f.id]: e.target.value })}
+            />
+          )}
           {f.help && <span className="muted small">{f.help}</span>}
         </label>
       ))}

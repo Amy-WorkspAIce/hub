@@ -207,6 +207,7 @@ class AppManifest(BaseModel):
     notifications: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     links: LinksInfo | None = None
     create: CreateInfo | None = None
+    mail_replies: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     home: HomeInfo | None = None
     dav: DavInfo | None = None
     acts_for_people: ActsForPeople | None = None

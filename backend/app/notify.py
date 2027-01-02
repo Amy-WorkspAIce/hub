@@ -15,12 +15,22 @@ and is taken over if the person set nothing here yet, so nobody types their topi
 import asyncio
 import base64
 import datetime as dt
+import json
 import logging
 import re
 import time
 from urllib.parse import quote, urlsplit
 
 from amy_common.fetch import Allow, FetchError, safe_fetch
+
+from app.webpush import (
+    MAX_SUBSCRIPTIONS,
+    TTL_SECONDS,
+    PushError,
+    Vapid,
+    clean_subscription,
+    encrypt,
+)
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +52,7 @@ DEFAULTS = {
     "less_urgent": "digest",
     "digest_time": "08:00",
     "moved_from": "",
+    "email_digest": False,
 }
 
 
@@ -73,6 +84,8 @@ class Deliveries:
         self.apps = apps
         self.http = http
         self.resolver = None
+        self.mail = None
+        self.vapid = Vapid(store)
 
     def _all(self) -> dict:
         return self.store.read(FILE)
@@ -115,7 +128,49 @@ class Deliveries:
             "digest_time": p["digest_time"],
             "moved_from": p["moved_from"] or None,
             "waiting": len((self._all().get("queue") or {}).get(user_id) or []),
+            "email_digest": bool(p["email_digest"]),
+            "email": self._email(user_id),
+            "mail_linked": bool(self.mail and self.mail.linked_ok),
+            "push_key": self.push_key(),
+            "push": [
+                {"id": d["id"], "label": d["label"], "added": d["added"]}
+                for d in self.subscriptions(user_id)
+            ],
         }
+
+    def _email(self, user_id: str) -> str:
+        user = self.accounts.get(user_id) if hasattr(self.accounts, "get") else None
+        return (user or {}).get("email") or ""
+
+    def push_key(self) -> str | None:
+        try:
+            return self.vapid.public_key()
+        except Exception:  # noqa: BLE001
+            log.exception("The push key couldn't be made")
+            return None
+
+    def subscriptions(self, user_id: str) -> list[dict]:
+        return list((self._all().get("push") or {}).get(user_id) or [])
+
+    def subscribe(self, user_id: str, sub: dict, label: str = "") -> dict:
+        clean = clean_subscription(sub, label)
+
+        def change(data: dict) -> None:
+            subs = data.setdefault("push", {}).setdefault(user_id, [])
+            subs[:] = [d for d in subs if d["endpoint"] != clean["endpoint"]]
+            subs.append(clean)
+            del subs[:-MAX_SUBSCRIPTIONS]
+
+        self.store.update(FILE, change)
+        return self.view(user_id)
+
+    def unsubscribe(self, user_id: str, sub_id: str = "", endpoint: str = "") -> dict:
+        def change(data: dict) -> None:
+            subs = (data.get("push") or {}).get(user_id) or []
+            subs[:] = [d for d in subs if d["id"] != sub_id and d["endpoint"] != endpoint]
+
+        self.store.update(FILE, change)
+        return self.view(user_id)
 
     def save(self, user_id: str, body: dict) -> dict:
         p = self.prefs(user_id)
@@ -147,6 +202,8 @@ class Deliveries:
                 p[key] = value or ("08:00" if key == "digest_time" else "")
         if "browser" in body:
             p["browser"] = bool(body["browser"])
+        if "email_digest" in body:
+            p["email_digest"] = bool(body["email_digest"])
         if "less_urgent" in body:
             if body["less_urgent"] not in MODES:
                 raise NotifyError("Less urgent things go now, in the digest, or nowhere.")
@@ -174,6 +231,7 @@ class Deliveries:
         def change(data: dict) -> None:
             (data.get("people") or {}).pop(user_id, None)
             (data.get("queue") or {}).pop(user_id, None)
+            (data.get("push") or {}).pop(user_id, None)
 
         self.store.update(FILE, change)
 
@@ -248,7 +306,9 @@ class Deliveries:
         mode = self.mode(prefs, app_id, importance)
         if mode == "off":
             return {"handled": True, "sent": False, "reason": "off", "moved": moved}
-        if not self.topic_url(prefs):
+        by_email = bool(prefs["email_digest"] and self._email(uid))
+        pushes = bool(prefs["browser"] and self.subscriptions(uid))
+        if not self.topic_url(prefs) and not pushes and not (mode == "digest" and by_email):
             return {"handled": True, "sent": False, "reason": "no topic", "moved": moved}
         if mode == "digest":
             self._queue(uid, {**item, "why": "digest"})
@@ -256,7 +316,7 @@ class Deliveries:
         if importance != "high" and in_quiet(prefs, now):
             self._queue(uid, {**item, "why": "quiet"})
             return {"handled": True, "sent": False, "held": "quiet", "moved": moved}
-        sent = await self.send(prefs, item)
+        sent = await self.send(prefs, item, uid)
         return {"handled": True, "sent": sent, "moved": moved}
 
     def _app_name(self, app_id: str) -> str:
@@ -265,10 +325,12 @@ class Deliveries:
         app = self.apps.store.apps().get(app_id) if hasattr(self.apps, "store") else None
         return app.manifest.name if app else app_id
 
-    async def send(self, prefs: dict, item: dict) -> bool:
+    async def send(self, prefs: dict, item: dict, user_id: str | None = None) -> bool:
+        """To the person's phone through ntfy, and to each browser they turned push on in."""
+        pushed = await self.push(user_id, item) if user_id and prefs.get("browser") else 0
         url = self.topic_url(prefs)
         if not url:
-            return False
+            return pushed > 0
         headers = {"Title": header_text(item["title"]), "Tags": item.get("app") or "bell"}
         click = self.click(item.get("app") or "", item.get("link") or "")
         if click:
@@ -293,8 +355,53 @@ class Deliveries:
             )
         except FetchError as exc:
             log.warning("Couldn't reach ntfy: %s", exc)
-            return False
-        return resp.ok
+            return pushed > 0
+        return resp.ok or pushed > 0
+
+    def _subject(self) -> str:
+        sender = (self.mail.values().get("sender") if self.mail else "") or ""
+        return f"mailto:{sender}" if "@" in sender else "https://github.com/Amy-WorkspAIce"
+
+    async def push(self, user_id: str, item: dict) -> int:
+        """Send to each of the person's browsers; a browser that unsubscribed is forgotten."""
+        subs = self.subscriptions(user_id)
+        if not subs:
+            return 0
+        app_id = item.get("app") or ""
+        link = item.get("link") or ""
+        payload = json.dumps({
+            "title": item["title"],
+            "body": item.get("body") or "",
+            "app": app_id,
+            "url": f"/open/{quote(app_id)}?path={quote(link)}" if app_id and link else "/",
+            "tag": f"{app_id}:{item.get('kind') or ''}:{int(item.get('at') or time.time())}",
+        }).encode()  # fmt: skip
+        sent, gone = 0, []
+        for sub in subs:
+            try:
+                body = encrypt(payload, sub["p256dh"], sub["auth"])
+                headers = {
+                    "TTL": str(TTL_SECONDS),
+                    "Content-Encoding": "aes128gcm",
+                    "Content-Type": "application/octet-stream",
+                    "Urgency": "high" if item.get("importance") == "high" else "normal",
+                    "Authorization": self.vapid.header(sub["endpoint"], self._subject()),
+                }
+                resp = await safe_fetch(
+                    sub["endpoint"], http=self.http, method="POST", content=body,
+                    headers=headers, timeout=15, who="The Admin Dashboard",
+                    max_bytes=16 << 10, resolver=self.resolver,
+                )  # fmt: skip
+            except (FetchError, PushError) as exc:
+                log.warning("Couldn't push to a browser: %s", exc)
+                continue
+            if resp.status in (404, 410):
+                gone.append(sub["id"])
+            elif resp.ok:
+                sent += 1
+        for sub_id in gone:
+            self.unsubscribe(user_id, sub_id)
+        return sent
 
     async def test(self, user_id: str) -> dict:
         prefs = self.prefs(user_id)
@@ -308,6 +415,7 @@ class Deliveries:
                 "body": "Notifications reach this phone.",
                 "link": "",
             },
+            user_id,
         )
         if not ok:
             raise NotifyError("ntfy didn't take it. Check the topic, the address and the token.")
@@ -348,7 +456,9 @@ class Deliveries:
             for why in ("quiet", "digest"):
                 group = [i for i in ready if i.get("why") == why]
                 if group:
-                    sent += await self.send(prefs, self._summary(group, why))
+                    sent += await self.send(prefs, self._summary(group, why), uid)
+                if group and why == "digest" and prefs["email_digest"]:
+                    sent += await self.email_digest(uid, group)
             gone = {id(i) for i in ready}
             left = [i for i in items if id(i) not in gone]
 
@@ -359,6 +469,28 @@ class Deliveries:
 
             self.store.update(FILE, change)
         return sent
+
+    async def email_digest(self, user_id: str, items: list[dict]) -> bool:
+        """The daily digest as one email, every item with a link to open it."""
+        email = self._email(user_id)
+        if not email or self.mail is None or not self.mail.linked_ok:
+            return False
+        home = self.mail.home_url()
+        lines = []
+        for i in items:
+            line = f"- {self._app_name(i['app'])}: {i['title']}"
+            if i.get("body"):
+                line += f"\n  {i['body'][:300]}"
+            if home and i.get("link"):
+                line += f"\n  {home}/open/{quote(i['app'])}?path={quote(i['link'])}"
+            lines.append(line)
+        where = f": {home}" if home else ""
+        settings = f"\n\nChange what comes here in Home, Notifications{where}."
+        text = "Your daily digest from Amy-WorkspAIce:\n\n" + "\n".join(lines) + settings
+        n = len(items)
+        result = await self.mail.send_self(email, f"Your digest: {n} notification"
+                                           f"{'s' if n != 1 else ''}", text)  # fmt: skip
+        return bool(result["sent"])
 
     async def run(self) -> None:
         while True:

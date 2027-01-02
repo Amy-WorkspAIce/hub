@@ -59,10 +59,10 @@ export class Api {
   signupSettings = () => this.request<SignupSettings>("/api/signup");
   setSignupMode = (mode: SignupMode) =>
     this.request<SignupSettings>("/api/signup", { method: "PUT", body: JSON.stringify({ mode }) });
-  createInvite = (role: string, days: number, note: string, appRoles: Record<string, Role> = {}) =>
-    this.request<{ invite: Invite; code: string; home: HomePorts | null }>("/api/signup/invites", {
+  createInvite = (role: string, days: number, note: string, appRoles: Record<string, Role> = {}, email = "") =>
+    this.request<{ invite: Invite; code: string; home: HomePorts | null; emailed?: boolean; email_reason?: string }>("/api/signup/invites", {
       method: "POST",
-      body: JSON.stringify({ role, days, note, app_roles: appRoles }),
+      body: JSON.stringify({ role, days, note, app_roles: appRoles, email }),
     });
   deleteInvite = (id: string) => this.request<void>(`/api/signup/invites/${id}`, { method: "DELETE" });
   setup = (apiKey: string, username: string, password: string) =>
@@ -393,7 +393,18 @@ export type Customization = {
   frontend_kind: "folder" | "volume";
 };
 
-export type LinkedField = { id: string; label: string; secret: boolean; url: boolean; help: string; value: string; set: boolean };
+export type LinkedField = {
+  id: string;
+  label: string;
+  secret: boolean;
+  url: boolean;
+  help: string;
+  value: string;
+  set: boolean;
+  choices?: string[];
+  placeholder?: string;
+  required?: boolean;
+};
 export type LinkedService = {
   id: string;
   label: string;

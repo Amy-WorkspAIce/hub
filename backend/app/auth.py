@@ -24,6 +24,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
+from amy_common.mail import valid_address
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -106,6 +107,35 @@ class Accounts:
 
     def get(self, user_id: str) -> dict | None:
         return self._users().get(user_id)
+
+    def find_email(self, email: str) -> dict | None:
+        want = (email or "").strip().lower()
+        if not want:
+            return None
+        return next(
+            (u for u in self._users().values() if (u.get("email") or "").lower() == want), None
+        )
+
+    def set_email(self, user_id: str, email: str) -> dict:
+        """The person's email address, for password resets and the daily digest (AMY-276).
+        Empty takes it away. An address is one person's only."""
+        email = (email or "").strip()
+        if email and not valid_address(email):
+            raise ValueError(f"{email} isn't an email address.")
+        other = self.find_email(email) if email else None
+        if other and other["id"] != user_id:
+            raise ValueError("Another account already uses that email address.")
+        if user_id not in self._users():
+            raise KeyError(user_id)
+
+        def apply(d: dict) -> None:
+            if email:
+                d[user_id]["email"] = email
+            else:
+                d[user_id].pop("email", None)
+
+        self.store.update("users.json", apply)
+        return {k: v for k, v in self._users()[user_id].items() if k != "password"}
 
     @staticmethod
     def clean_app_roles(app_roles: dict | None, role: str) -> dict[str, str]:

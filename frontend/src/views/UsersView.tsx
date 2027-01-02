@@ -261,7 +261,8 @@ function SignupSection({ api, apps, onError }: { api: Api; apps: AccountApp[]; o
   const [inviteRoles, setInviteRoles] = useState<Record<string, Role>>({});
   const [days, setDays] = useState(7);
   const [note, setNote] = useState("");
-  const [made, setMade] = useState<{ link: string; invite: Invite } | null>(null);
+  const [email, setEmail] = useState("");
+  const [made, setMade] = useState<{ link: string; invite: Invite; emailed?: boolean; email_reason?: string; to?: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
   const load = useCallback(() => {
@@ -308,11 +309,18 @@ function SignupSection({ api, apps, onError }: { api: Api; apps: AccountApp[]; o
             onSubmit={async (e) => {
               e.preventDefault();
               try {
-                const r = await api.createInvite(role, days, note, inviteRoles);
+                const r = await api.createInvite(role, days, note, inviteRoles, email.trim());
                 const base = r.home ? homeUrl(r.home) : "<Home's address>";
-                setMade({ link: `${base}/signup?invite=${encodeURIComponent(r.code)}`, invite: r.invite });
+                setMade({
+                  link: `${base}/signup?invite=${encodeURIComponent(r.code)}`,
+                  invite: r.invite,
+                  emailed: r.emailed,
+                  email_reason: r.email_reason,
+                  to: email.trim(),
+                });
                 setCopied(false);
                 setNote("");
+                setEmail("");
                 setInviteRoles({});
                 load();
               } catch (err) {
@@ -321,6 +329,14 @@ function SignupSection({ api, apps, onError }: { api: Api; apps: AccountApp[]; o
             }}
           >
             <input placeholder="Who it's for (optional)" value={note} maxLength={100} onChange={(e) => setNote(e.target.value)} />
+            <input
+              type="email"
+              placeholder="Email it to (optional)"
+              value={email}
+              maxLength={254}
+              onChange={(e) => setEmail(e.target.value)}
+              title="Sent through the email server linked in Settings, Linked services"
+            />
             <select value={role} onChange={(e) => { setRole(e.target.value as Role); setInviteRoles({}); }} aria-label="Role">
               <option value="member">Member</option>
               <option value="admin">Admin</option>
@@ -338,6 +354,8 @@ function SignupSection({ api, apps, onError }: { api: Api; apps: AccountApp[]; o
         )}
         {made && (
           <div className="invite-made">
+            {made.to && made.emailed && <p className="ok small">Emailed to {made.to}.</p>}
+            {made.to && made.emailed === false && <p className="warn small">Not emailed: {made.email_reason}</p>}
             <p className="small">
               Send this to {made.invite.note || "them"}. It's shown only now, works once, and expires in {days === 1 ? "a day" : `${days} days`}.
             </p>

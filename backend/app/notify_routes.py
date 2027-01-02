@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.home import _user, calling_app, home_app
 from app.notify import Deliveries, NotifyError
+from app.webpush import PushError
 
 apps = APIRouter(prefix="/api/notify")
 home = APIRouter(prefix="/api/home/notify", dependencies=[Depends(home_app)])
@@ -56,6 +57,7 @@ class PrefsIn(BaseModel):
     less_urgent: str | None = None
     digest_time: str | None = Field(default=None, max_length=5)
     apps: dict[str, str] | None = None
+    email_digest: bool | None = None
 
 
 @home.put("/{user_id}")
@@ -74,3 +76,39 @@ async def test(request: Request, user_id: str) -> dict:
         return await _d(request).test(me["id"])
     except NotifyError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(max_length=200)
+    auth: str = Field(max_length=100)
+
+
+class Subscription(BaseModel):
+    endpoint: str = Field(max_length=1000)
+    keys: PushKeys
+
+
+class PushIn(BaseModel):
+    subscription: Subscription
+    label: str = Field(default="", max_length=120)
+
+
+@home.post("/{user_id}/push")
+async def push_subscribe(request: Request, user_id: str, body: PushIn) -> dict:
+    """Turn on real push in one browser (AMY-282): its subscription, kept with the setting."""
+    me = _user(request, user_id)
+    try:
+        return _d(request).subscribe(me["id"], body.subscription.model_dump(), body.label)
+    except PushError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+class PushOut(BaseModel):
+    id: str = Field(default="", max_length=20)
+    endpoint: str = Field(default="", max_length=1000)
+
+
+@home.post("/{user_id}/push/remove")
+async def push_unsubscribe(request: Request, user_id: str, body: PushOut) -> dict:
+    me = _user(request, user_id)
+    return _d(request).unsubscribe(me["id"], body.id, body.endpoint)

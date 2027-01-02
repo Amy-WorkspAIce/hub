@@ -12,6 +12,7 @@ Addresses are typed for the apps' containers, not for the browser: ``localhost``
 container itself, never the server, so it's refused with a plain explanation.
 """
 
+import asyncio
 import ipaddress
 import re
 import time
@@ -19,6 +20,8 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx
+from amy_common.mail import MailError, SmtpSettings
+from amy_common.mail import check as check_mail
 
 ALLOW_ENV = "AMY_FETCH_ALLOW_HOSTS"
 FILE = "linked.json"
@@ -37,6 +40,8 @@ class FieldInfo:
     url: bool = False
     help: str = ""
     required: bool = True
+    choices: tuple[str, ...] = ()
+    placeholder: str = ""
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,67 @@ KINDS: dict[str, Kind] = {
             (FieldInfo("url", "Address", url=True, help="For example http://<server>:8090."),),
             example_port=80,
             docs="https://ntfy.sh",
+        ),
+        Kind(
+            "mail",
+            "Email (SMTP)",
+            "One email server for the whole suite: Calendar invitations to people outside it "
+            "(with an ICS file, and their answers back when a mailbox is given), invitations to "
+            "sign up, password-reset links and the daily notification digest. The Admin "
+            "Dashboard sends for every app, so no app holds the password.",
+            (
+                FieldInfo(
+                    "host",
+                    "Server",
+                    placeholder="smtp.example.com",
+                    help="The SMTP server's name or address.",
+                ),
+                FieldInfo(
+                    "security",
+                    "Security",
+                    choices=("starttls", "ssl", "none"),
+                    help="starttls on port 587 is the usual; ssl on 465.",
+                ),
+                FieldInfo(
+                    "port",
+                    "Port",
+                    required=False,
+                    placeholder="587",
+                    help="Empty: 587 for starttls, 465 for ssl, 25 for none.",
+                ),
+                FieldInfo("username", "User name", required=False),
+                FieldInfo(
+                    "password",
+                    "Password",
+                    secret=True,
+                    required=False,
+                    help="Often an app password made in the mail provider's settings.",
+                ),
+                FieldInfo(
+                    "sender",
+                    "From address",
+                    placeholder="amy@example.com",
+                    help="Emails come from this address, named after who sent them.",
+                ),
+                FieldInfo(
+                    "imap_host",
+                    "Mailbox for answers (IMAP)",
+                    required=False,
+                    placeholder="imap.example.com",
+                    help="Optional: the server where answers to the From address arrive. "
+                    "Calendar reads invitation answers there; other mail is left unread.",
+                ),
+                FieldInfo("imap_port", "Mailbox port", required=False, placeholder="993"),
+                FieldInfo(
+                    "home_url",
+                    "Home's address for links",
+                    required=False,
+                    placeholder="https://server.tailnet.ts.net:8541",
+                    help="Where people open Home, for the links in invitations and "
+                    "password resets. Empty: Home's HTTPS address, when HTTPS is on.",
+                ),
+            ),
+            docs="https://en.wikipedia.org/wiki/Simple_Mail_Transfer_Protocol",
         ),
         Kind(
             "steam",
@@ -275,6 +341,9 @@ class Linked:
                             "secret": f.secret,
                             "url": f.url,
                             "help": f.help,
+                            "choices": list(f.choices),
+                            "placeholder": f.placeholder,
+                            "required": f.required,
                             "value": "" if f.secret else values.get(f.id, ""),
                             "set": bool(values.get(f.id)),
                         }
@@ -302,6 +371,10 @@ class Linked:
                 v = old.get(f.id, "")
             if f.url and v:
                 v = clean_url(kind, v, server)
+            if f.choices and v and v.lower() not in f.choices:
+                raise LinkedError(f"{f.label} is one of {', '.join(f.choices)}.")
+            if f.choices and v:
+                v = v.lower()
             if len(v) > 500 or any(c in v for c in "\r\n\0"):
                 raise LinkedError(f"{f.label} doesn't look right.")
             if f.required and not v:
@@ -463,4 +536,13 @@ async def _igdb(http: httpx.AsyncClient, v: dict) -> dict:
     return {"ok": False, "message": f"Twitch answered {resp.status_code}."}
 
 
-TESTS = {"immich": _immich, "ntfy": _ntfy, "steam": _steam, "igdb": _igdb}
+async def _mail(http: httpx.AsyncClient, v: dict) -> dict:
+    try:
+        settings = SmtpSettings.from_values(v)
+        message = await asyncio.to_thread(check_mail, settings)
+    except MailError as exc:
+        return {"ok": False, "message": str(exc)}
+    return {"ok": True, "message": message}
+
+
+TESTS = {"immich": _immich, "ntfy": _ntfy, "steam": _steam, "igdb": _igdb, "mail": _mail}

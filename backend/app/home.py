@@ -28,6 +28,7 @@ from app.auth import MIN_PASSWORD, ROLES, Accounts, User, require_admin, verify_
 from app.auth_routes import known_apps
 from app.docker import DockerError
 from app.identity import read_app_call
+from app.mail import invite_link
 from app.store import Store
 
 MODES = ("off", "invite", "open")
@@ -400,6 +401,7 @@ class InviteIn(BaseModel):
     days: int = Field(default=INVITE_DAYS, ge=1, le=30)
     note: str = Field(default="", max_length=100)
     app_roles: dict[str, str] | None = None
+    email: str = Field(default="", max_length=254)
 
 
 @admin.post("/invites", status_code=201)
@@ -414,7 +416,28 @@ async def create_invite(
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {"invite": invite, "code": code, "home": _home_info(request)}
+    emailed = await _email_invite(request, body.email, code, user.username, body.days)
+    return {"invite": invite, "code": code, "home": _home_info(request), **emailed}
+
+
+async def _email_invite(request: Request, email: str, code: str, by: str, days: int) -> dict:
+    """Send the invite link by email when an address was given and email is linked."""
+    email = email.strip()
+    if not email:
+        return {}
+    mail = request.app.state.mail
+    home_url = mail.home_url()
+    if not mail.linked_ok or not home_url:
+        return {"emailed": False,
+                "email_reason": "Email isn't linked (or Home's address isn't known), so copy "
+                "the link and send it yourself."}  # fmt: skip
+    text = (
+        f"{by} invited you to Amy-WorkspAIce.\n\nOpen this link to pick a username and a "
+        f"password:\n\n{invite_link(home_url, code)}\n\nThe link works once, for {days} "
+        f"day{'s' if days != 1 else ''}."
+    )
+    sent = await mail.send_self(email, f"{by} invited you to Amy-WorkspAIce", text)
+    return {"emailed": sent["sent"], "email_reason": sent["reason"]}
 
 
 @admin.delete("/invites/{invite_id}", status_code=204)
