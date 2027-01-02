@@ -27,7 +27,8 @@ def install_home(client, docker, github):
         **NOTEBOOK_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET",
         "files": "/api/files", "search": "/api/search",
         "myday": "/api/my-day", "forms": "/api/forms/menu",
-        "notifications": "/api/inbox"}  # fmt: skip
+        "notifications": "/api/inbox", "activity": "/api/suite/activity",
+        "trash": "/api/suite/trash"}  # fmt: skip
     client.get("/api/catalog?refresh=true", headers=AUTH)
     for app_id in ("ai-platform", "notebook", "home"):
         body = {"id": app_id, "variant": "slim"} if app_id == "ai-platform" else {"id": app_id}
@@ -102,6 +103,8 @@ def test_home_api(client, docker, github):
     assert apps["notebook"]["search"] == "/api/search" and apps["ai-platform"]["search"] is None
     assert apps["notebook"]["myday"] == "/api/my-day" and apps["ai-platform"]["myday"] is None
     assert apps["notebook"]["forms"] == "/api/forms/menu" and apps["ai-platform"]["forms"] is None
+    assert apps["notebook"]["activity"] == "/api/suite/activity"
+    assert apps["notebook"]["trash"] == "/api/suite/trash" and apps["ai-platform"]["trash"] is None
     assert apps["notebook"]["internal_url"] == "http://notebook:8490"
     access = client.post("/api/home/tokens", headers=home,
                          json={"user_id": sam["id"], "app_id": "notebook", "kind": "access"}).json()["access"]  # fmt: skip

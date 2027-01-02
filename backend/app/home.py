@@ -274,6 +274,8 @@ async def home_apps(request: Request, user_id: str) -> dict:
             "notifications": m.notifications if manager.uses_identity(a.id) else None,
             "dav": m.dav.model_dump() if m.dav and manager.uses_identity(a.id) else None,
             "create": m.create.model_dump() if m.create and manager.uses_identity(a.id) else None,
+            "activity": m.activity if manager.uses_identity(a.id) else None,
+            "trash": m.trash if manager.uses_identity(a.id) else None,
         })  # fmt: skip
     return {
         "user": me,
