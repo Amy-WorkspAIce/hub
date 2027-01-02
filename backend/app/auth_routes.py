@@ -224,6 +224,7 @@ async def create_user(
 
 
 class UserEdit(BaseModel):
+    username: str | None = Field(default=None, min_length=1, max_length=32)
     role: str | None = None
     password: str | None = Field(default=None, max_length=200)
     app_roles: dict[str, str] | None = None
@@ -238,6 +239,18 @@ async def edit_user(
     if before is None:
         raise HTTPException(404, "No such user")
     known_apps(request, body.app_roles)
+    if body.username is not None and body.username.strip() != before["username"]:
+        try:
+            renamed = accounts.rename(user_id, body.username)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        _audit(request).record(actor.username, user_id, renamed["username"], "renamed",
+                               f"{before['username']} → {renamed['username']}")  # fmt: skip
+        request.app.state.service_accounts.rename_sponsor(before["username"], renamed["username"])
+        request.app.state.apps.tell_apps_account_renamed(
+            user_id, before["username"], renamed["username"]
+        )
+        before = {**before, "username": renamed["username"]}
     try:
         after = accounts.update(
             user_id, role=body.role, password=body.password, app_roles=body.app_roles
@@ -260,10 +273,19 @@ async def edit_user(
 
 
 @users.delete("/{user_id}", status_code=204)
-async def delete_user(request: Request, user_id: str, actor: User = Depends(require_admin)) -> None:
+async def delete_user(
+    request: Request, user_id: str, hand_to: str = "", actor: User = Depends(require_admin)
+) -> None:
+    """Remove an account. ``hand_to`` (an account's id) gives what the person had in every app
+    to that account instead of deleting it (AMY-274)."""
     user = _accounts(request).get(user_id)
     if user is None:
         raise HTTPException(404, "No such user")
+    heir = None
+    if hand_to:
+        heir = _accounts(request).get(hand_to)
+        if heir is None or heir["id"] == user_id:
+            raise HTTPException(400, "Pick another account to give their things to.")
     try:
         _accounts(request).delete(user_id)
         request.app.state.appearance.forget(user_id)
@@ -272,5 +294,11 @@ async def delete_user(request: Request, user_id: str, actor: User = Depends(requ
         raise HTTPException(404, "No such user") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    _audit(request).record(actor.username, user_id, user["username"], "removed", "Account removed")
-    request.app.state.apps.tell_apps_account_deleted(user_id, user["username"])
+    request.app.state.preferences.forget(user_id)
+    request.app.state.devices.forget(user_id)
+    detail = f"Account removed; their things went to {heir['username']}" if heir else (
+        "Account removed")  # fmt: skip
+    _audit(request).record(actor.username, user_id, user["username"], "removed", detail)
+    request.app.state.apps.tell_apps_account_deleted(
+        user_id, user["username"], heir["username"] if heir else None
+    )

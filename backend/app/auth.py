@@ -182,6 +182,20 @@ class Accounts:
             self.end_sessions(user_id)
         return {k: v for k, v in self._users()[user_id].items() if k != "password"}
 
+    def rename(self, user_id: str, username: str) -> dict:
+        """A new username for the account (AMY-274); apps are told separately."""
+        username = username.strip()
+        users = self._users()
+        if user_id not in users:
+            raise KeyError(user_id)
+        if not USERNAME.match(username):
+            raise ValueError("Usernames are 2 to 32 letters, numbers, dots, dashes or underscores.")
+        taken = self.find(username)
+        if taken and taken["id"] != user_id:
+            raise ValueError(f"The username '{username}' is taken.")
+        self.store.update("users.json", lambda d: d[user_id].__setitem__("username", username))
+        return {k: v for k, v in self._users()[user_id].items() if k != "password"}
+
     def delete(self, user_id: str) -> None:
         users = self._users()
         user = users.get(user_id)

@@ -56,6 +56,7 @@ async def theme(request: Request, app: str | None = None) -> JSONResponse:
         "account_url": f"{base}/account",
         "signed_in": user is not None,
         "features": request.app.state.apps.feature_map(app),
+        "prefs": request.app.state.preferences.resolve(user.id if user else None),
         "apps": request.app.state.apps.port_map(),
     }
     headers = {"Cache-Control": "no-store", "Vary": "Origin, Cookie"}

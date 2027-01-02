@@ -65,6 +65,8 @@ export function UsersView({ api, me, onError }: Props) {
   const [newAppRoles, setNewAppRoles] = useState<Record<string, Role>>({});
   const [formError, setFormError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [heir, setHeir] = useState("");
   const [history, setHistory] = useState<AuditEvent[] | null>(null);
   const [changes, setChanges] = useState<AuditEvent[] | null>(null);
 
@@ -133,6 +135,15 @@ export function UsersView({ api, me, onError }: Props) {
                 <button
                   className="link small"
                   onClick={async () => {
+                    const name = await promptDialog({ title: `Rename ${u.username}`, text: "Every app follows: their things, shares and sign-ins move to the new name.", label: "New username", value: u.username, ok: "Rename" });
+                    if (name && name.trim() !== u.username) void act(() => api.updateUser(u.id, { username: name.trim() }));
+                  }}
+                >
+                  Rename
+                </button>
+                <button
+                  className="link small"
+                  onClick={async () => {
                     const pw = await promptDialog({ title: `New password for ${u.username}`, text: "8 or more characters. They'll be signed out everywhere.", label: "Password", secret: true, ok: "Set password" });
                     if (pw) void act(() => api.updateUser(u.id, { password: pw }));
                   }}
@@ -142,14 +153,48 @@ export function UsersView({ api, me, onError }: Props) {
                 {u.id !== me.id && (
                   <button
                     className="link small danger"
-                    onClick={async () => {
-                      if (await confirmDialog({ title: `Remove ${u.username}?`, text: "They won't be able to sign in.", ok: "Remove", danger: true })) void act(() => api.deleteUser(u.id));
+                    aria-expanded={removing === u.id}
+                    onClick={() => {
+                      setRemoving(removing === u.id ? null : u.id);
+                      setHeir("");
                     }}
                   >
                     <Icon name="trash" size={12} /> Remove
                   </button>
                 )}
               </span>
+              {removing === u.id && (
+                <div className="full user-remove">
+                  <p>
+                    <strong>Remove {u.username}?</strong> They won't be able to sign in, and every app signs them out.
+                  </p>
+                  <label>
+                    What they have in the apps (pages, tasks, calendars, contacts...){" "}
+                    <select value={heir} aria-label="What happens to their things" onChange={(e) => setHeir(e.target.value)}>
+                      <option value="">Delete it</option>
+                      {users.filter((x) => x.id !== u.id).map((x) => (
+                        <option key={x.id} value={x.id}>Give it to {x.username}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="row-actions">
+                    <button
+                      className="danger small"
+                      onClick={async () => {
+                        const to = users.find((x) => x.id === heir);
+                        const text = to ? `Their things in every app go to ${to.username}.` : "Their own things in every app are deleted.";
+                        if (await confirmDialog({ title: `Remove ${u.username}?`, text, ok: "Remove", danger: true })) {
+                          setRemoving(null);
+                          void act(() => api.deleteUser(u.id, heir));
+                        }
+                      }}
+                    >
+                      Remove {u.username}
+                    </button>
+                    <button className="secondary small" onClick={() => setRemoving(null)}>Cancel</button>
+                  </p>
+                </div>
+              )}
               {open === u.id && (
                 <div className="full user-history">
                   <AuditList events={history} />

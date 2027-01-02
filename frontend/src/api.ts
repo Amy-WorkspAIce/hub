@@ -79,9 +79,10 @@ export class Api {
   userHistory = (id: string) => this.request<{ events: AuditEvent[] }>(`/api/users/${id}/history`);
   accountChanges = () => this.request<{ events: AuditEvent[] }>("/api/users/changes?limit=30");
   serviceAccountHistory = (id: string) => this.request<{ events: AuditEvent[] }>(`/api/service-accounts/${id}/history`);
-  updateUser = (id: string, patch: { role?: string; password?: string; app_roles?: Record<string, Role> }) =>
+  updateUser = (id: string, patch: { username?: string; role?: string; password?: string; app_roles?: Record<string, Role> }) =>
     this.request<User>(`/api/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
-  deleteUser = (id: string) => this.request<void>(`/api/users/${id}`, { method: "DELETE" });
+  deleteUser = (id: string, handTo = "") =>
+    this.request<void>(`/api/users/${id}${handTo ? `?hand_to=${encodeURIComponent(handTo)}` : ""}`, { method: "DELETE" });
 
   system = () => this.request<SystemInfo>("/api/system");
   catalog = (refresh = false) => this.request<CatalogResponse>(`/api/catalog${refresh ? "?refresh=true" : ""}`);

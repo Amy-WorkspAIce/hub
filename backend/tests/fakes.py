@@ -262,7 +262,12 @@ class FakeGitHub:
             created = app_id not in self.connectors
             self.connectors.add(app_id)
             return httpx.Response(200, json={**(body or {}), "created": created})
-        if path in ("/api/auth/hub/account-deleted", "/api/auth/hub/account-changed"):
+        if path.startswith("/api/auth/hub/") and path.rsplit("/", 1)[1] in (
+            "account-deleted",
+            "account-changed",
+            "account-renamed",
+            "devices",
+        ):
             self.account_events.append((host, json.loads(request.content)["token"]))
             return httpx.Response(200, json={"ok": True})
         if "/api/service-keys/hub/" in path and host != "api.github.com":

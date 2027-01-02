@@ -235,3 +235,108 @@ def test_home_address_is_public_and_readable_from_apps(client):
     r = client.get("/api/auth/home-address")
     assert r.status_code == 200 and r.json() is None
     assert r.headers["access-control-allow-origin"] == "*"
+
+
+def _events(github, n, timeout=5):
+    import base64
+    import json
+    import time
+
+    deadline = time.time() + timeout
+    while len(github.account_events) < n and time.time() < deadline:
+        time.sleep(0.02)
+    out = []
+    for host, token in github.account_events:
+        payload = token.split(".")[0]
+        out.append(
+            (host, json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))))
+        )
+    return out
+
+
+def _install_accounts_app(client, github, dav=None):
+    from tests.fakes import TAVERN_MANIFEST, FakeGitHub
+
+    client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
+    manifest = {**TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}
+    if dav:
+        manifest["dav"] = dav
+    github.manifests["Amy-WorkspAIce/tavern"] = manifest
+    client.get("/api/catalog?refresh=true", headers=AUTH)
+    client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
+    wait_job(client, "ai-platform")
+    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    wait_job(client, "tavern")
+
+
+def test_renaming_an_account_tells_apps(client, docker, github):
+    setup_admin(client)
+    sam = client.post("/api/users", headers=H,
+                      json={"username": "sam", "password": "member pass", "role": "member"}).json()  # fmt: skip
+    _install_accounts_app(client, github)
+    r = client.patch(f"/api/users/{sam['id']}", headers=H, json={"username": "samuel"})
+    assert r.status_code == 200 and r.json()["username"] == "samuel"
+    kinds = [(c["kind"], c["name"], c.get("new_name")) for _, c in _events(github, 1)]
+    assert ("account-renamed", "sam", "samuel") in kinds
+    taken = client.patch(f"/api/users/{sam['id']}", headers=H, json={"username": "alex"})
+    assert taken.status_code == 400
+    history = client.get(f"/api/users/{sam['id']}/history", headers=H).json()["events"]
+    assert any(e["kind"] == "renamed" for e in history)
+
+
+def test_removing_an_account_can_hand_things_over(client, docker, github):
+    setup_admin(client)
+    admin = client.get("/api/auth/status").json()["user"]
+    sam = client.post("/api/users", headers=H,
+                      json={"username": "sam", "password": "member pass", "role": "member"}).json()  # fmt: skip
+    _install_accounts_app(client, github)
+    assert (
+        client.delete(f"/api/users/{sam['id']}?hand_to={sam['id']}", headers=H).status_code == 400
+    )
+    r = client.delete(f"/api/users/{sam['id']}?hand_to={admin['id']}", headers=H)
+    assert r.status_code == 204
+    claims = [c for _, c in _events(github, 1) if c["kind"] == "account-deleted"]
+    assert claims and claims[0]["name"] == "sam" and claims[0]["hand_to"] == admin["username"]
+
+
+def test_prefs_reach_tokens_theme_and_apps(client, docker, github):
+    from app.identity import sign_in_token  # noqa: F401
+
+    setup_admin(client)
+    admin = client.get("/api/auth/status").json()["user"]
+    _install_accounts_app(client, github)
+    app = client.app
+    prefs = app.state.preferences
+    full = prefs.set_own(admin["id"], {"time_zone": "Europe/Paris", "clock": "12"})
+    assert full["time_zone"] == "Europe/Paris" and full["week_start"] == "auto"
+    assert app.state.apps.prefs_of(admin["id"])["clock"] == "12"
+    theme = client.get("/api/theme?app=tavern").json()
+    assert theme["prefs"]["time_zone"] == "Europe/Paris"
+    import pytest
+
+    from app.personal import PersonalError
+
+    with pytest.raises(PersonalError):
+        prefs.set_own(admin["id"], {"time_zone": "Mars/Base"})
+    opened = app.state.apps.sign_in("tavern", admin["id"], admin["username"], "admin")
+    import base64
+    import json
+
+    payload = opened["identity"].split(".")[0]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert claims["prefs"]["time_zone"] == "Europe/Paris"
+
+
+def test_devices_go_to_apps_with_phone_sync(client, docker, github):
+    import asyncio
+
+    setup_admin(client)
+    admin = client.get("/api/auth/status").json()["user"]
+    _install_accounts_app(client, github, dav={"kind": "caldav", "path": "/dav/"})
+    app = client.app
+    device, password = app.state.devices.add(admin["id"], "My phone")
+    assert password and "hash" not in device
+    asyncio.run(app.state.apps.send_devices(admin["id"], admin["username"]))
+    sent = [c for _, c in _events(github, 1) if c["kind"] == "devices"]
+    assert sent and sent[-1]["devices"][0]["label"] == "My phone"
+    assert len(sent[-1]["devices"][0]["hash"]) == 64

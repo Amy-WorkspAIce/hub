@@ -116,6 +116,9 @@ class AppManager:
         self.store = store
         self.http = http
         self.started_hooks: list = []
+        self.prefs_of = lambda user_id: {}
+        self.devices_of = lambda user_id: []
+        self.device_people = lambda: []
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task] = set()
         self.updates: dict[str, dict] = {}
@@ -1232,7 +1235,8 @@ class AppManager:
         name = app.manifest.identity_env
         secret = app.env.get(name) if name else None
         if secret:
-            token = sign_in_token(secret, app.id, user_id, username, role)
+            token = sign_in_token(secret, app.id, user_id, username, role,
+                                  prefs=self.prefs_of(user_id))  # fmt: skip
             return {"identity": token, "port": app.host_port}
         return self.credentials(app_id)
 
@@ -1262,7 +1266,7 @@ class AppManager:
         secret = app.env.get(name) if name else None
         if not secret:
             raise AppError(f"{app.manifest.name} doesn't take hub accounts yet. Update it.")
-        return access_token(secret, app.id, user_id, username, role)
+        return access_token(secret, app.id, user_id, username, role, prefs=self.prefs_of(user_id))
 
     def identity_secret(self, app_id: str) -> str | None:
         """The hub secret of an installed app that takes hub accounts."""
@@ -1271,11 +1275,15 @@ class AppManager:
         return (app.env.get(name) or None) if app and name else None
 
     async def _account_event(self, kind: str, label: str, user_id: str, username: str,
-                             extra=lambda app: {}) -> dict[str, str]:  # fmt: skip
+                             extra=lambda app: {}, only=lambda app: True,
+                             quiet: bool = False) -> dict[str, str]:  # fmt: skip
         """Send one account event to every installed app that takes hub accounts
-        (``POST /api/auth/hub/<kind>``). Returns {app id: what happened}."""
+        (``POST /api/auth/hub/<kind>``), or those ``only`` picks. Returns {app id: what
+        happened}; ``quiet`` records only failures in the history."""
         results: dict[str, str] = {}
         for app in self.store.apps().values():
+            if not only(app):
+                continue
             name = app.manifest.identity_env
             secret = app.env.get(name) if name else None
             if not secret or self.http is None:
@@ -1292,32 +1300,76 @@ class AppManager:
                     results[app.id] = "done"
             except httpx.HTTPError as exc:
                 results[app.id] = f"couldn't be reached ({exc.__class__.__name__})"
-            self.record(app.id, label, f"{username}: {results[app.id]}")
+            if not quiet or results[app.id] != "done":
+                self.record(app.id, label, f"{username}: {results[app.id]}")
         return results
 
-    async def account_deleted(self, user_id: str, username: str) -> dict[str, str]:
+    async def account_deleted(self, user_id: str, username: str,
+                              hand_to: str | None = None) -> dict[str, str]:  # fmt: skip
         """Tell every installed app that takes hub accounts that this account is gone, so it
         signs the person out and removes what it keeps for them (``account-deleted`` event,
-        ``POST /api/auth/hub/account-deleted``). Returns {app id: what happened}."""
-        return await self._account_event("account-deleted", "account removed", user_id, username)
+        ``POST /api/auth/hub/account-deleted``), or, with ``hand_to`` (a username), gives it
+        to that person (AMY-274). Returns {app id: what happened}."""
+        extra = (lambda app: {"hand_to": hand_to}) if hand_to else (lambda app: {})
+        label = f"account removed, things given to {hand_to}" if hand_to else "account removed"
+        return await self._account_event("account-deleted", label, user_id, username, extra)
 
-    async def account_changed(self, user: dict, sign_out: bool = False) -> dict[str, str]:
+    async def account_renamed(self, user_id: str, old: str, new: str) -> dict[str, str]:
+        """Tell every app an account was renamed (``account-renamed``, AMY-274): sessions,
+        shares and what the person has there follow the new name."""
+        return await self._account_event("account-renamed", f"account renamed to {new}",
+                                         user_id, old, lambda app: {"new_name": new})  # fmt: skip
+
+    async def send_devices(self, user_id: str, username: str,
+                           apps: list[InstalledApp] | None = None) -> dict[str, str]:  # fmt: skip
+        """The person's phone-sync devices (AMY-268) to every app with ``dav`` (or ``apps``):
+        only the hashes, which replace what Home sent those apps before."""
+        devices = [{k: d[k] for k in ("id", "label", "hash", "created_at")}
+                   for d in self.devices_of(user_id)]  # fmt: skip
+        ids = {a.id for a in apps} if apps is not None else None
+        return await self._account_event(
+            "devices", "phone sync devices", user_id, username,
+            lambda app: {"devices": devices},
+            only=lambda app: app.manifest.dav is not None and (ids is None or app.id in ids),
+            quiet=True,
+        )  # fmt: skip
+
+    def tell_apps_devices(self, user_id: str, username: str) -> None:
+        self._spawn(self.send_devices(user_id, username))
+
+    async def devices_to_started(self, app: InstalledApp) -> None:
+        """A started app with phone sync gets everyone's devices (it may be new, or restored
+        from a backup older than a device)."""
+        if app.manifest.dav is None:
+            return
+        for user_id, username in self.device_people():
+            await self.send_devices(user_id, username, [app])
+
+    def tell_apps_account_renamed(self, user_id: str, old: str, new: str) -> None:
+        self._spawn(self.account_renamed(user_id, old, new))
+
+    async def account_changed(self, user: dict, sign_out: bool = False,
+                              quiet: bool = False) -> dict[str, str]:  # fmt: skip
         """Tell every installed app that takes hub accounts the person's role there now
         (``account-changed``, AMY-199), so sessions already open run with it from the next
         request. ``sign_out`` (a password reset) ends their sessions in the apps too."""
         roles = user.get("app_roles") or {}
         return await self._account_event(
             "account-changed", "account changed", user["id"], user["username"],
-            lambda app: {"role": roles.get(app.id, user["role"]), "sign_out": sign_out},
+            lambda app: {"role": roles.get(app.id, user["role"]), "sign_out": sign_out,
+                         "prefs": self.prefs_of(user["id"])},
+            quiet=quiet,
         )  # fmt: skip
 
-    def tell_apps_account_deleted(self, user_id: str, username: str) -> None:
+    def tell_apps_account_deleted(self, user_id: str, username: str,
+                                  hand_to: str | None = None) -> None:  # fmt: skip
         """``account_deleted`` in the background, so deleting an account doesn't wait on apps."""
-        self._spawn(self.account_deleted(user_id, username))
+        self._spawn(self.account_deleted(user_id, username, hand_to))
 
-    def tell_apps_account_changed(self, user: dict, sign_out: bool = False) -> None:
+    def tell_apps_account_changed(self, user: dict, sign_out: bool = False,
+                                  quiet: bool = False) -> None:  # fmt: skip
         """``account_changed`` in the background."""
-        self._spawn(self.account_changed(user, sign_out))
+        self._spawn(self.account_changed(user, sign_out, quiet))
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

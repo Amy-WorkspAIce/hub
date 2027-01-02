@@ -24,6 +24,7 @@ from app import (
     linked_routes,
     links_routes,
     notify_routes,
+    personal_routes,
     routes,
     service_routes,
 )
@@ -39,6 +40,7 @@ from app.gateway import Gateway
 from app.home import Signup
 from app.links import Links
 from app.notify import Deliveries
+from app.personal import Devices, Preferences
 from app.security import load_or_create_api_key
 from app.service_accounts import ServiceAccounts
 from app.store import Store
@@ -92,6 +94,16 @@ def create_app(
     app.state.audit = Audit(app.state.store)
     app.state.appearance = Appearance(app.state.store, settings.data_dir)
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
+    app.state.preferences = Preferences(app.state.store)
+    app.state.devices = Devices(app.state.store)
+    app.state.apps.prefs_of = app.state.preferences.resolve
+    app.state.apps.devices_of = app.state.devices.of
+    app.state.apps.device_people = lambda: [
+        (uid, u["username"])
+        for uid in app.state.devices.people()
+        if (u := app.state.accounts.get(uid)) is not None
+    ]
+    app.state.apps.started_hooks.append(app.state.apps.devices_to_started)
     app.state.apps.adopt_linked()
     app.state.linked_fixed = app.state.apps.outside.repair()
     app.state.service_accounts = ServiceAccounts(
@@ -137,6 +149,7 @@ def create_app(
     app.include_router(notify_routes.apps)
     app.include_router(links_routes.router)
     app.include_router(notify_routes.home)
+    app.include_router(personal_routes.home)
     app.include_router(home.admin)
     app.include_router(auth_routes.users)
     app.include_router(appearance_routes.public)

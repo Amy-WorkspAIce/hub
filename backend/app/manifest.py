@@ -24,6 +24,7 @@ Example (the AI Platform)::
 """
 
 import re
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -152,6 +153,14 @@ class ScopeInfo(BaseModel):
         return self.admin or self.id.endswith(":admin")
 
 
+class DavInfo(BaseModel):
+    """Phone sync the app serves (AMY-268): Home sends the person's device passwords to it and
+    points ``/.well-known/caldav`` or ``carddav`` at ``path``."""
+
+    kind: Literal["caldav", "carddav"]
+    path: str = Field(default="/dav/", pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+
+
 class AppManifest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -183,6 +192,7 @@ class AppManifest(BaseModel):
     notifications: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     links: LinksInfo | None = None
     home: HomeInfo | None = None
+    dav: DavInfo | None = None
     acts_for_people: ActsForPeople | None = None
     features: list[FeatureInfo] = Field(default_factory=list, max_length=50)
     available: bool = True

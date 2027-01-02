@@ -620,6 +620,21 @@ class ServiceAccounts:
             pass
         return {"ok": True, "error": None, "at": time.time(), "notes": info.get("notes") or []}
 
+    def rename_sponsor(self, old: str, new: str) -> None:
+        """An admin was renamed (AMY-274): the service accounts they made keep them as sponsor,
+        and the apps hear the new name with the next push."""
+        moved = []
+
+        def apply(d: dict) -> None:
+            for account in (d.get("accounts") or {}).values():
+                if (account.get("created_by") or "").lower() == old.lower():
+                    account["created_by"] = new
+                    moved.append(account["id"])
+
+        self.store.update(FILE, apply)
+        for account_id in moved:
+            self.apps._spawn(self.sync(account_id))
+
     def sponsor(self, account: dict) -> str | None:
         """The person the account works for (AMY-183): the admin who made or approved it,
         if that was a person (not the API key)."""

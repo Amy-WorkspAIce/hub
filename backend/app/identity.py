@@ -30,18 +30,21 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def sign_in_token(secret: str, app_id: str, user_id: str, username: str, role: str) -> str:
+def sign_in_token(secret: str, app_id: str, user_id: str, username: str, role: str,
+                  **extra: object) -> str:  # fmt: skip
+    """``extra``: the person's ``prefs`` (AMY-263), so the app has them from the first sign-in."""
     now = int(time.time())
-    claims = {"v": 1, "aud": app_id, "sub": user_id, "name": username, "role": role,
+    claims = {**extra, "v": 1, "aud": app_id, "sub": user_id, "name": username, "role": role,
               "iat": now, "exp": now + TOKEN_SECONDS, "jti": secrets.token_hex(12)}  # fmt: skip
     return _sign(secret, claims)
 
 
-def access_token(secret: str, app_id: str, user_id: str, username: str, role: str) -> str:
+def access_token(secret: str, app_id: str, user_id: str, username: str, role: str,
+                 **extra: object) -> str:  # fmt: skip
     """For Home to call the app's API as this person (ADR-0017): kind "access", 5 minutes,
     usable more than once, and it starts no session."""
     now = int(time.time())
-    claims = {"v": 1, "kind": "access", "aud": app_id, "sub": user_id, "name": username,
+    claims = {**extra, "v": 1, "kind": "access", "aud": app_id, "sub": user_id, "name": username,
               "role": role, "iat": now, "exp": now + ACCESS_SECONDS}  # fmt: skip
     return _sign(secret, claims)
 
@@ -49,8 +52,9 @@ def access_token(secret: str, app_id: str, user_id: str, username: str, role: st
 def event_token(
     secret: str, app_id: str, kind: str, user_id: str, username: str, **extra: object
 ) -> str:
-    """An account event for an app (``account-deleted``, or ``account-changed`` with the
-    person's ``role`` there and ``sign_out``): single use, 5 minutes."""
+    """An account event for an app: ``account-deleted`` (with ``hand_to``), ``account-changed``
+    (the person's ``role`` there, ``sign_out``, ``prefs``), ``account-renamed`` (``new_name``)
+    or ``devices`` (their phone-sync devices): single use, 5 minutes."""
     now = int(time.time())
     claims = {**extra, "v": 1, "kind": kind, "aud": app_id, "sub": user_id, "name": username,
               "iat": now, "exp": now + ACCESS_SECONDS, "jti": secrets.token_hex(12)}  # fmt: skip
