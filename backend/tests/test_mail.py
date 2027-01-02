@@ -45,20 +45,20 @@ def setup(client, docker, github, link=True, app_uses=True):
         client.app.state.store.update("linked.json", lambda d: d.update(
             {"mail": {"values": MAIL, "apps": None}}))  # fmt: skip
     store = client.app.state.store
-    app = store.get_app("tavern")
+    app = store.get_app("notebook")
     if app_uses:
         app.manifest.uses["mail"] = Uses(why="Invitations")
         app.manifest.mail_replies = "/api/mail/replies"
         store.save_app(app)
-    secret = client.app.state.apps.identity_secret("tavern")
-    calling = {"Authorization": f"Bearer {_call_token(secret, 'tavern')}"}
+    secret = client.app.state.apps.identity_secret("notebook")
+    calling = {"Authorization": f"Bearer {_call_token(secret, 'notebook')}"}
     return mail, outbox, calling, home
 
 
 def test_apps_send_through_the_linked_server(client, docker, github):
     mail, outbox, calling, home = setup(client, docker, github)
     assert client.get("/api/mail/status", headers=calling).json() == {
-        "linked": True, "allowed": True, "replies": False, "reason": "", "address": "amy@example.com"}  # fmt: skip  # fmt: skip
+        "linked": True, "allowed": True, "replies": False, "reason": "", "address": "amy@example.com"}  # fmt: skip
     r = client.post("/api/mail", headers=calling, json={
         "to": ["kim@example.com"], "subject": "Lunch", "text": "Hi",
         "calendar": {"method": "REQUEST", "ics": "BEGIN:VCALENDAR\nMETHOD:REQUEST\nEND:VCALENDAR"},
@@ -69,7 +69,7 @@ def test_apps_send_through_the_linked_server(client, docker, github):
     msg = outbox.sent[-1]
     assert msg["To"] == "kim@example.com" and "alex via" in msg["From"]
     assert any(p.get_content_type() == "text/calendar" for p in msg.walk())
-    assert mail.key("e1@amy")["app"] == "tavern"
+    assert mail.key("e1@amy")["app"] == "notebook"
     assert client.post("/api/mail", json={"to": ["a@b.co"]}).status_code == 401
 
 
@@ -98,12 +98,12 @@ def test_linking_mail_checks_the_fields(client, docker, github):
     assert svc["linked"] and pw["value"] == "" and pw["set"]
     assert next(f for f in svc["fields"] if f["id"] == "security")["choices"] == [
         "starttls", "ssl", "none"]  # fmt: skip
-    assert "tavern" not in ok.json()["restarted"]
+    assert "notebook" not in ok.json()["restarted"]
 
 
 def test_answers_come_back_to_the_app_that_invited(client, docker, github):
     mail, outbox, calling, home = setup(client, docker, github)
-    mail._remember("e1@amy", "tavern", "alex")
+    mail._remember("e1@amy", "notebook", "alex")
     posted: list = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -117,7 +117,7 @@ def test_answers_come_back_to_the_app_that_invited(client, docker, github):
         {"imap_host": "imap.example.com"}))  # fmt: skip
     assert asyncio.run(mail.poll()) == 1
     url, body = posted[-1]
-    assert url == "http://tavern:8490/api/mail/replies" or url.endswith("/api/mail/replies")
+    assert url == "http://notebook:8484/api/mail/replies" or url.endswith("/api/mail/replies")
     assert body["key"] == "e1@amy" and body["ics"] == reply and body["token"]
     mail.fetcher = lambda settings: [reply.replace("e1@amy", "unknown@x")]
     assert asyncio.run(mail.poll()) == 0
@@ -176,8 +176,8 @@ def test_digest_by_email(client, docker, github):
     _add(client, "kim")
     kim = uid(client, "kim")
     client.app.state.accounts.set_email(kim, "kim@example.com")
-    d.save(kim, {"email_digest": True, "apps": {"tavern": "digest"}, "digest_time": "08:00"})
-    held = asyncio.run(d.deliver("tavern", {"to": "kim", "title": "Story ready", "link": "/s/1"},
+    d.save(kim, {"email_digest": True, "apps": {"notebook": "digest"}, "digest_time": "08:00"})
+    held = asyncio.run(d.deliver("notebook", {"to": "kim", "title": "Story ready", "link": "/s/1"},
                                  now=dt.datetime(2027, 1, 3, 7, 0)))  # fmt: skip
     assert held["held"] == "digest"
     assert asyncio.run(d.flush(dt.datetime(2027, 1, 3, 8, 1))) == 1
