@@ -99,6 +99,16 @@ class Discovery:
     def invalidate(self) -> None:
         self._cached = None
 
+    def known(self) -> Catalog | None:
+        """The last catalog seen (in memory, else the saved copy), without asking GitHub: for
+        pages that only show what could be added (AMY-262)."""
+        if self._cached is not None:
+            return self._cached
+        saved = self._load()
+        if saved is not None:
+            saved.apps = [*saved.apps, *self._local()]
+        return saved
+
     async def get(self, refresh: bool = False) -> Catalog:
         token = self.token()
         async with self._lock:

@@ -37,6 +37,26 @@ def _same_machine(request: Request) -> str | None:
     return None
 
 
+def _catalog(request: Request, base: str, user: User | None) -> dict:
+    """Apps the hub could add but hasn't, so a page can say "this would appear here with Docs"
+    (AMY-262). Only apps this hub can see are listed, and private ones (seen through the hub's
+    GitHub token) only to people signed in to the hub."""
+    known = request.app.state.discovery.known()
+    if known is None:
+        return {}
+    installed = request.app.state.store.apps()
+    catalog = {}
+    for entry in known.apps:
+        m = entry.manifest
+        if m.id in installed or m.home or not m.available:
+            continue
+        if entry.source.private and user is None:
+            continue
+        kinds = [k.model_dump() for k in m.create.kinds] if m.create else []
+        catalog[m.id] = {"name": m.name, "description": m.description, "create": kinds}
+    return {"catalog": catalog, "install_url": f"{base}/?install="}
+
+
 @public.get("/theme")
 async def theme(request: Request, app: str | None = None) -> JSONResponse:
     """The theme for whoever asks (their own choices over the suite defaults; just the
@@ -58,6 +78,9 @@ async def theme(request: Request, app: str | None = None) -> JSONResponse:
         "features": request.app.state.apps.feature_map(app),
         "prefs": request.app.state.preferences.resolve(user.id if user else None),
         "apps": request.app.state.apps.port_map(),
+        "create": request.app.state.apps.create_map(),
+        "admin": bool(user and user.is_admin),
+        **_catalog(request, base, user),
     }
     headers = {"Cache-Control": "no-store", "Vary": "Origin, Cookie"}
     if origin := _same_machine(request):

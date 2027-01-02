@@ -117,6 +117,21 @@ class LinksInfo(BaseModel):
         return items
 
 
+class CreateKind(BaseModel):
+    """A kind of thing the app makes from the suite's New menu (AMY-267)."""
+
+    kind: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,30}$")
+    label: str = Field(min_length=1, max_length=40)
+    icon: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,30}$")
+
+
+class CreateInfo(BaseModel):
+    """Where the app makes new things for Home (``amy_common.create``), and which kinds."""
+
+    path: str = Field(pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+    kinds: list[CreateKind] = Field(default_factory=list, max_length=12)
+
+
 class FeatureInfo(BaseModel):
     """A part of the app an admin can turn off (AMY-87), e.g. Tasks' calendar. Apps get the
     choices with the theme (``features`` in GET /api/theme?app=<id>) and hide what's off."""
@@ -191,6 +206,7 @@ class AppManifest(BaseModel):
     forms: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     notifications: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     links: LinksInfo | None = None
+    create: CreateInfo | None = None
     home: HomeInfo | None = None
     dav: DavInfo | None = None
     acts_for_people: ActsForPeople | None = None

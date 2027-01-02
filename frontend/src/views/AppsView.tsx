@@ -54,6 +54,15 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
     }
   }
 
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("install");
+    if (!wanted || !catalog) return;
+    const entry = catalog.apps.find((a) => a.manifest.id === wanted && !a.installed);
+    if (entry && entry.manifest.available && entry.missing_services.length === 0) setInstalling(entry);
+    else document.getElementById(`catalog-${wanted}`)?.scrollIntoView({ block: "center" });
+    history.replaceState(null, "", window.location.pathname);
+  }, [catalog]);
+
   const loadCatalog = useCallback(
     async (refresh = false) => {
       setRefreshing(refresh);
@@ -209,7 +218,7 @@ export function AppsView({ api, admin, onError, onOpenSettings, onUpdates }: Pro
         ) : (
           <div className="app-list">
             {available.map((a) => (
-              <div key={a.manifest.id} className="card app-card">
+              <div key={a.manifest.id} id={`catalog-${a.manifest.id}`} className="card app-card">
                 <div className="app-head">
                   <strong>{a.manifest.name}</strong>
                   {a.source.private && (

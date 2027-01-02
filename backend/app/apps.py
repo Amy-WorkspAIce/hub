@@ -694,6 +694,16 @@ class AppManager:
             for a in self.store.apps().values()
         }
 
+    def create_map(self) -> dict[str, dict]:
+        """App id -> its name and what it makes from the New menu (AMY-267), for apps that sign
+        people in (the New menu makes things as the person)."""
+        return {
+            a.id: {"name": a.manifest.name,
+                   "kinds": [k.model_dump() for k in a.manifest.create.kinds]}
+            for a in self.store.apps().values()
+            if a.manifest.create and a.manifest.create.kinds and self.uses_identity(a.id)
+        }  # fmt: skip
+
     def customization(self, app_id: str) -> dict:
         app = self._get(app_id)
         return {

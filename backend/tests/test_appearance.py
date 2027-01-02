@@ -4,6 +4,7 @@ import pytest
 
 from app import appearance
 from tests.conftest import AUTH
+from tests.fakes import FakeGitHub
 from tests.test_auth import H, setup_admin
 
 PAGES = {"dark": ("#0A0612", "#120B22", "#1C1233"), "light": ("#FBF8FF", "#FFFFFF", "#F2ECFB")}
@@ -142,3 +143,29 @@ def test_deleting_a_person_forgets_their_theme(client):
     client.app.state.appearance.set_own(uid, {"mode": "light"})
     client.delete(f"/api/users/{uid}", headers=AUTH)
     assert client.app.state.appearance.own(uid) == {}
+
+
+def test_theme_lists_apps_that_could_be_added(client, github):
+    github.manifests["Amy-WorkspAIce/ai-platform"] = {
+        **github.manifests["Amy-WorkspAIce/ai-platform"],
+        "create": {
+            "path": "/api/create",
+            "kinds": [{"kind": "chat", "label": "Chat", "icon": "comment"}],
+        },
+    }
+    assert "catalog" not in client.get("/api/theme").json()
+    setup_admin(client)
+    client.put("/api/settings/github", headers=H, json={"token": FakeGitHub.TOKEN})
+    client.get("/api/catalog?refresh=true", headers=H)
+    got = client.get("/api/theme").json()
+    assert got["admin"] is True and got["create"] == {}
+    private = {m["id"] for repo, m in github.manifests.items()
+               if any(r["full_name"] == repo and r["private"] for r in github.repos)}  # fmt: skip
+    assert private and set(got["catalog"]) == {"ai-platform", *private}
+    assert got["catalog"]["ai-platform"]["create"] == [
+        {"kind": "chat", "label": "Chat", "icon": "comment"}
+    ]
+    assert got["install_url"].endswith("/?install=")
+    client.post("/api/auth/logout")
+    anonymous = client.get("/api/theme").json()
+    assert list(anonymous["catalog"]) == ["ai-platform"] and anonymous["admin"] is False
