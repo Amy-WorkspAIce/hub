@@ -88,6 +88,7 @@ def create_app(
     app.state.appearance = Appearance(app.state.store, settings.data_dir)
     app.state.apps = AppManager(settings, app.state.docker, app.state.store, app.state.http)
     app.state.apps.adopt_linked()
+    app.state.linked_fixed = app.state.apps.outside.repair()
     app.state.service_accounts = ServiceAccounts(
         app.state.store, app.state.apps, app.state.accounts, app.state.audit
     )
@@ -128,10 +129,14 @@ def create_app(
 
 
 async def _join_network(app: FastAPI) -> None:
-    """Join the suite network, then connect the apps to the AI Platform (which needs it)."""
+    """Join the suite network, connect the apps to the AI Platform (which needs it), and give
+    apps any linked address that was cleaned at start (AMY-258)."""
     try:
         if await app.state.apps.join_suite_network():
             await app.state.apps.connect_apps()
+        for kind_id in getattr(app.state, "linked_fixed", []):
+            await app.state.apps.relink(kind_id)
+        app.state.linked_fixed = []
         if app.state.gateway.config()["enabled"]:
             await app.state.gateway.apply()
     except Exception:  # noqa: BLE001

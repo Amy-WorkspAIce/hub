@@ -142,3 +142,56 @@ def test_the_test_button_tries_the_service_from_the_hub(client, github):
                         json={"values": {"url": "http://127.0.0.1:2283"}}).json()  # fmt: skip
     assert not local["ok"] and "own container" in local["message"]
     assert client.get("/api/linked-services/nope", headers=AUTH).status_code in (404, 405)
+
+
+def test_addresses_are_cleaned_or_refused_plainly():
+    import pytest
+
+    from app.linked import KINDS, LinkedError, clean_url
+
+    immich = KINDS["immich"]
+    assert clean_url(immich, " HTTP://NAS.Lan:2283. ", None) == "http://nas.lan:2283"
+    assert clean_url(immich, "192.168.50.132:2283./", None) == "http://192.168.50.132:2283"
+    assert clean_url(immich, "https://photos.example.com./", None) == "https://photos.example.com"
+    assert clean_url(immich, "http://[fd00::5]:2283", None) == "http://[fd00::5]:2283"
+    for bad, says in (
+        ("http://nas.lan:22x83", "isn't a number"),
+        ("http://nas.lan:70000", "isn't a number"),
+        ("http://nas.lan:0", "1 to 65535"),
+        ("ftp://nas.lan", "http://"),
+        ("http://nas lan:2283", "spaces"),
+        ("http://nas.lan:2283/?a=1", "anything after"),
+        ("http://na$s.lan", "isn't a server name"),
+        ("http://:2283", "server name or IP"),
+    ):
+        with pytest.raises(LinkedError, match=says):
+            clean_url(immich, bad, None)
+
+
+def test_a_saved_address_with_a_trailing_dot_is_fixed_and_passed_on(tmp_path, make_client, docker):
+    import time
+
+    _local(tmp_path, DIRECTORY)
+    with make_client() as c:
+        c.post("/api/apps", headers=AUTH, json={"id": "directory"})
+        wait_job(c, "directory")
+        c.put("/api/linked-services/immich", headers=AUTH,
+              json={"values": {"url": "http://192.168.50.132:2283"}})  # fmt: skip
+    saved = tmp_path / "secrets" / "linked.json"
+    data = json.loads(saved.read_text())
+    data["immich"]["values"]["url"] = "http://192.168.50.132:2283."
+    saved.write_text(json.dumps(data))
+    with make_client() as c:
+        view = _service(c.get("/api/linked-services", headers=AUTH).json(), "immich")
+        assert view["fields"][0]["value"] == "http://192.168.50.132:2283"
+        for _ in range(50):
+            if _env(docker, "directory").get("AMY_IMMICH_URL") == "http://192.168.50.132:2283":
+                break
+            time.sleep(0.1)
+        assert _env(docker, "directory")["AMY_IMMICH_URL"] == "http://192.168.50.132:2283"
+
+
+def test_the_test_button_explains_a_bad_port(client):
+    r = client.post("/api/linked-services/immich/test", headers=AUTH,
+                    json={"values": {"url": "http://nas.lan:22x83"}})  # fmt: skip
+    assert r.status_code == 200 and not r.json()["ok"] and "isn't a number" in r.json()["message"]

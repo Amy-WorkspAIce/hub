@@ -13,6 +13,7 @@ container itself, never the server, so it's refused with a plain explanation.
 """
 
 import ipaddress
+import re
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -144,20 +145,54 @@ def local_hint(kind: Kind, server: str | None) -> str:
     )
 
 
+HOST_CHARS = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+
+
 def clean_url(kind: Kind, raw: str, server: str | None) -> str:
+    """The address as every app will use it: spaces, trailing dots and slashes gone, scheme and
+    host in lower case, a port only if it's a real one. Anything still wrong is refused with
+    what to fix, so an app never gets an address it can't parse (AMY-258)."""
     url = raw.strip()
+    while url and url[-1] in "./ ":
+        url = url[:-1]
     if not url:
         raise LinkedError("Type the address.")
+    if any(c.isspace() for c in url):
+        raise LinkedError("The address can't have spaces in it.")
     if "://" not in url:
         url = "http://" + url
     parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
         raise LinkedError("The address starts with http:// or https://.")
-    if parts.username or parts.password:
+    if parts.username or parts.password or "@" in parts.netloc:
         raise LinkedError("Leave the user name and password out of the address.")
-    if is_local(parts.hostname):
+    host = (parts.hostname or "").rstrip(".")
+    if not host:
+        raise LinkedError("The address needs a server name or IP address after http://.")
+    try:
+        port = parts.port
+    except ValueError:
+        port_text = parts.netloc.rsplit(":", 1)[-1] if ":" in parts.netloc else ""
+        raise LinkedError(
+            f"The port in the address ({port_text or 'after the colon'}) isn't a number from 1 "
+            f"to 65535, e.g. {kind.label}'s {kind.example_port or 'port'}."
+        ) from None
+    if port == 0:
+        raise LinkedError("The port in the address must be a number from 1 to 65535.")
+    if parts.query or parts.fragment:
+        raise LinkedError("Leave anything after ? or # out of the address.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is None and not HOST_CHARS.match(host):
+        raise LinkedError(f"{host} isn't a server name or IP address.")
+    if is_local(host):
         raise LinkedError(local_hint(kind, server))
-    return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
+    shown = f"[{host}]" if ip is not None and ip.version == 6 else host
+    netloc = f"{shown}:{port}" if port else shown
+    return f"{scheme}://{netloc}{parts.path.rstrip('/')}"
 
 
 class Linked:
@@ -285,6 +320,29 @@ class Linked:
         self.store.update(FILE, change)
         return self.get(kind_id) or {}
 
+    def repair(self) -> list[str]:
+        """Clean addresses saved before they were checked this closely (AMY-258), e.g. one typed
+        with a trailing dot. Returns the services whose address changed, so the apps using them
+        can be given the fixed one."""
+        fixed: list[str] = []
+
+        def change(data: dict) -> None:
+            for kind_id, link in data.items():
+                kind = KINDS.get(kind_id)
+                values = (link or {}).get("values") or {}
+                if kind is None or not kind.url_field or not values.get(kind.url_field):
+                    continue
+                try:
+                    clean = clean_url(kind, values[kind.url_field], None)
+                except LinkedError:
+                    continue
+                if clean != values[kind.url_field]:
+                    values[kind.url_field] = clean
+                    fixed.append(kind_id)
+
+        self.store.update(FILE, change)
+        return fixed
+
     def remove(self, kind_id: str) -> bool:
         self._kind(kind_id)
         gone = []
@@ -342,7 +400,7 @@ class Linked:
             return await TESTS[kind.id](http, v)
         except httpx.TimeoutException:
             return {"ok": False, "message": f"{kind.label} didn't answer within {TEST_SECONDS} s."}
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             where = v.get(kind.url_field or "", "")
             return {
                 "ok": False,
