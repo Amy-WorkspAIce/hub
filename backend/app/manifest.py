@@ -25,10 +25,11 @@ Example (the AI Platform)::
 
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SLUG = r"^[a-z0-9][a-z0-9-]{0,39}$"
 ENV_NAME = r"^[A-Z_][A-Z0-9_]{0,63}$"
+ITEM_PATH = re.compile(r"^/[A-Za-z0-9/_.?=&{}-]{1,100}$")
 
 
 class Variant(BaseModel):
@@ -92,6 +93,27 @@ class ActsForPeople(BaseModel):
     this app's key 5-minute access tokens at ``POST /api/people/tokens``."""
 
     url_env: str = Field(pattern=ENV_NAME)
+
+
+class LinksInfo(BaseModel):
+    """Links between apps' items (AMY-264). ``items`` are the paths the app's items open at,
+    with ``{id}`` for the item (``"/d/{id}"``), so the hub knows a pasted link points here.
+    ``changed`` is where the hub tells the app that an item it links to has changed (renamed,
+    moved, shared, deleted), so it can refresh what it shows of it. ``share`` is where the app
+    answers, as the person sharing, which of its items someone can't see yet and shares them
+    (``<share>/can-see``, ``<share>/share``; AMY-272)."""
+
+    items: list[str] = Field(default_factory=list, max_length=10)
+    changed: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+    share: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+
+    @field_validator("items")
+    @classmethod
+    def _paths(cls, items: list[str]) -> list[str]:
+        for item in items:
+            if not ITEM_PATH.match(item) or item.count("{id}") != 1:
+                raise ValueError("a links item path is like /d/{id}")
+        return items
 
 
 class FeatureInfo(BaseModel):
@@ -159,6 +181,7 @@ class AppManifest(BaseModel):
     myday: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     forms: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
     notifications: str | None = Field(default=None, pattern=r"^/[A-Za-z0-9/_.-]{0,100}$")
+    links: LinksInfo | None = None
     home: HomeInfo | None = None
     acts_for_people: ActsForPeople | None = None
     features: list[FeatureInfo] = Field(default_factory=list, max_length=50)

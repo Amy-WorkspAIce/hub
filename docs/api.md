@@ -149,3 +149,19 @@ Apps whose manifest has `identity_env` get a secret from the hub. Open passes th
 base64url HMAC-SHA256 of that payload text with the secret. Apps check the signature, that `aud`
 is their id and that it hasn't expired, accept each `jti` once, and start a session of their own.
 See [app-manifest.md](app-manifest.md) and `backend/app/identity.py`.
+
+## Links between apps
+
+Links shown both ways (AMY-264) and sharing that follows them (AMY-272). The item holding a link
+reports it; the linked item's app asks what links to it. Every call is from an app, with a token
+signed by its hub secret (`app-call`), about its own items (`amy_common.links`).
+
+| Method | Path | |
+|---|---|---|
+| PUT | `/api/links/items/{id}` | `{title, kind, open, visible_to: [usernames] \| null, targets: [{app, id} \| {url}, label?]}`: what the item links to now. Pasted addresses are matched to items by the target app's manifest `links.items`. `{targets}` as understood. No targets forgets the item. |
+| DELETE | `/api/links/items/{id}` | The item is gone. |
+| PUT | `/api/links/all` | `{items: [{id, ...}]}`: every item the app holds links for, replacing what it reported before. |
+| GET | `/api/links/to/{id}?as=<username>` | `{linked_from: [{app, app_name, id, title, kind, open, label}]}`: installed apps' items linking here that the person may see. |
+| POST | `/api/links/changed/{id}?by=` | The item changed: each app linking to it is told at its manifest `links.changed` path (`{token}`, event `link-changed` with `target_app`, `target_id`, `items`). `{told: [app ids]}`. |
+| POST | `/api/links/share-check` | `{ids, by, person}`: items in other apps these items link to that `person` can't open yet and `by` may share, asked of each app as `by` (`<links.share>/can-see`). `{items: [{app, app_name, id, title, kind}]}`. |
+| POST | `/api/links/share` | `{ids, by, person, role, items: [{app, id}]}`: shares the chosen items as `by` (`<links.share>/share`), only those these items really link to. `{shared, failed: [app ids]}`. |
