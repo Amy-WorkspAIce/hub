@@ -934,3 +934,13 @@ def test_a_name_that_stays_taken_still_fails_after_the_wait(client, docker):
     docker.create_conflicts = 5
     asyncio.run(apps.watch())
     assert _history(client, "ai-platform")[0]["kind"] == "repair failed"
+
+
+def test_installed_apps_are_listed_by_name(tmp_path):
+    from app.store import InstalledApp, Store
+
+    store = Store(tmp_path)
+    for manifest, port in ((TAVERN_MANIFEST, 8490), (AI_MANIFEST, 8484)):
+        m = AppManifest.model_validate(manifest)
+        store.save_app(InstalledApp(id=m.id, manifest=m, variant="default", host_port=port))
+    assert [a.manifest.name for a in store.apps().values()] == ["AI Platform", "Tavern"]

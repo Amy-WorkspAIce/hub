@@ -80,8 +80,12 @@ class Store:
             return data
 
     def apps(self) -> dict[str, InstalledApp]:
+        """Installed apps in name order, so every list of apps (Apps, roles, service accounts,
+        linked services, Home) reads alphabetically."""
         raw = self._read("apps.json")
-        return {k: InstalledApp.model_validate(v) for k, v in raw.items()}
+        apps = [InstalledApp.model_validate(v) for v in raw.values()]
+        apps.sort(key=lambda a: (a.manifest.name.casefold(), a.id))
+        return {a.id: a for a in apps}
 
     def get_app(self, app_id: str) -> InstalledApp | None:
         return self.apps().get(app_id)
