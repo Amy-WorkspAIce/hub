@@ -25,11 +25,11 @@ AI_MANIFEST = {
     "provides": {"ai": {"key_env": "AMY_API_KEY"}},
 }
 
-TAVERN_MANIFEST = {
+NOTEBOOK_MANIFEST = {
     "schema": 1,
-    "id": "tavern",
-    "name": "Tavern",
-    "image": "ghcr.io/amy-workspaice/tavern",
+    "id": "notebook",
+    "name": "Notebook",
+    "image": "ghcr.io/amy-workspaice/notebook",
     "port": 8490,
     "requires": {"ai": {"url_env": "AMY_AI_URL", "key_env": "AMY_AI_KEY"}},
 }
@@ -209,13 +209,13 @@ class FakeGitHub:
         self.repos = [
             {"full_name": "Amy-WorkspAIce/ai-platform", "private": False, "topics": ["amy-workspaice-app"],
              "default_branch": "main", "html_url": "https://github.com/Amy-WorkspAIce/ai-platform"},
-            {"full_name": "Amy-WorkspAIce/tavern", "private": True, "topics": ["amy-workspaice-app"],
-             "default_branch": "main", "html_url": "https://github.com/Amy-WorkspAIce/tavern"},
+            {"full_name": "Amy-WorkspAIce/notebook", "private": True, "topics": ["amy-workspaice-app"],
+             "default_branch": "main", "html_url": "https://github.com/Amy-WorkspAIce/notebook"},
             {"full_name": "Amy-WorkspAIce/brand", "private": False, "topics": [], "default_branch": "main"},
         ]  # fmt: skip
         self.manifests = {
             "Amy-WorkspAIce/ai-platform": AI_MANIFEST,
-            "Amy-WorkspAIce/tavern": TAVERN_MANIFEST,
+            "Amy-WorkspAIce/notebook": NOTEBOOK_MANIFEST,
         }
         self.down = False
         self.ai_platforms: dict[str, str] = {}

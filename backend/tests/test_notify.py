@@ -47,8 +47,8 @@ def setup(client, docker, github):
     ntfy = Ntfy()
     d.http = httpx.AsyncClient(transport=ntfy.transport())
     d.resolver = resolve_public
-    secret = client.app.state.apps.identity_secret("tavern")
-    app = {"Authorization": f"Bearer {_call_token(secret, 'tavern')}"}
+    secret = client.app.state.apps.identity_secret("notebook")
+    app = {"Authorization": f"Bearer {_call_token(secret, 'notebook')}"}
     home = {"Authorization": f"Bearer {env['AMY_API_KEY']}"}
     return d, ntfy, app, home
 
@@ -85,7 +85,7 @@ def test_an_apps_own_ntfy_topic_is_taken_over_once(client, docker, github):
     assert ntfy.sent[0]["auth"] == "Bearer tk"
     view = client.get(f"/api/home/notify/{uid(client, 'alex')}", headers=home).json()
     assert view["ntfy_server"] == "ntfy.sh" and view["ntfy_topic"] == "alex-secret"
-    assert view["moved_from"] == "tavern" and view["ntfy_token_set"] is True
+    assert view["moved_from"] == "notebook" and view["ntfy_token_set"] is True
     assert "ntfy_token" not in view
     again = {**body, "legacy": {"ntfy_url": "https://ntfy.sh/other"}}
     assert client.post("/api/notify", json=again, headers=app).json()["moved"] is False
@@ -111,10 +111,10 @@ def test_settings_from_home_and_test_button(client, docker, github):
             "ntfy_topic": "alex-1",
             "quiet_from": "22:00",
             "quiet_to": "07:00",
-            "apps": {"tavern": "digest"},
+            "apps": {"notebook": "digest"},
         },
     ).json()
-    assert v["sends_to"] == "https://ntfy.sh/alex-1" and v["apps"] == {"tavern": "digest"}
+    assert v["sends_to"] == "https://ntfy.sh/alex-1" and v["apps"] == {"notebook": "digest"}
     assert client.post(f"/api/home/notify/{me}/test", headers=home).json() == {"ok": True}
     assert ntfy.sent[-1]["body"] == "Notifications reach this phone."
     assert client.get(f"/api/home/notify/{me}").status_code == 401
@@ -152,7 +152,7 @@ def test_quiet_hours_and_digest_wait_then_go_as_one(client, docker, github):
 
     def deliver(**over):
         body = {"to": "kim", "title": "t", "importance": "normal", **over}
-        return asyncio.run(d.deliver("tavern", body, now=night))
+        return asyncio.run(d.deliver("notebook", body, now=night))
 
     assert deliver(title="Story ready")["held"] == "quiet"
     assert deliver(title="Urgent", importance="high")["sent"] is True
@@ -173,7 +173,7 @@ def test_an_app_turned_off_sends_nothing_and_removing_an_account_forgets(client,
     d, ntfy, app, home = setup(client, docker, github)
     _add(client, "kim")
     kim = uid(client, "kim")
-    d.save(kim, {"ntfy_topic": "kim-1", "apps": {"tavern": "off"}})
+    d.save(kim, {"ntfy_topic": "kim-1", "apps": {"notebook": "off"}})
     r = client.post("/api/notify", json={"to": "kim", "title": "x"}, headers=app).json()
     assert r["reason"] == "off" and ntfy.sent == []
     assert d.has_prefs(kim)
@@ -185,4 +185,4 @@ def test_home_lists_the_apps_inbox(client, docker, github):
     d, ntfy, app, home = setup(client, docker, github)
     me = uid(client, "alex")
     apps = client.get(f"/api/home/apps?user_id={me}", headers=home).json()["apps"]
-    assert next(a for a in apps if a["id"] == "tavern")["notifications"] == "/api/inbox"
+    assert next(a for a in apps if a["id"] == "notebook")["notifications"] == "/api/inbox"

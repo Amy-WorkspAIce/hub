@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.docker import DockerError, demux
 from app.manifest import AppManifest
 from tests.conftest import AUTH, wait_job
-from tests.fakes import AI_MANIFEST, TAVERN_MANIFEST, FakeGitHub
+from tests.fakes import AI_MANIFEST, NOTEBOOK_MANIFEST, FakeGitHub
 
 
 def test_health_is_public_and_api_needs_key(client):
@@ -25,7 +25,7 @@ def test_manifest_validation():
         AppManifest.model_validate({**AI_MANIFEST, "id": "Bad Id"})
     with pytest.raises(ValidationError):
         AppManifest.model_validate({**AI_MANIFEST, "schema": 2})
-    assert AppManifest.model_validate({**TAVERN_MANIFEST}).variants[0].id == "default"
+    assert AppManifest.model_validate({**NOTEBOOK_MANIFEST}).variants[0].id == "default"
 
 
 def test_discovery_public_then_private_with_token(client, github):
@@ -41,8 +41,8 @@ def test_discovery_public_then_private_with_token(client, github):
 
     cat = client.get("/api/catalog", headers=AUTH).json()
     ids = {a["manifest"]["id"]: a for a in cat["apps"]}
-    assert set(ids) == {"ai-platform", "tavern"} and ids["tavern"]["source"]["private"]
-    assert ids["tavern"]["missing_services"] == ["ai"]
+    assert set(ids) == {"ai-platform", "notebook"} and ids["notebook"]["source"]["private"]
+    assert ids["notebook"]["missing_services"] == ["ai"]
 
 
 def test_catalog_falls_back_to_cache_when_github_is_down(client, github):
@@ -65,10 +65,10 @@ def test_local_manifests(tmp_path, make_client):
     assert [a["manifest"]["id"] for a in local] == ["x"]
 
 
-def test_install_ai_platform_then_tavern_is_wired(client, docker, github):
+def test_install_ai_platform_then_notebook_is_wired(client, docker, github):
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
 
-    r = client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
+    r = client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
     assert r.status_code == 400 and "AI service" in r.json()["detail"]
 
     r = client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim",
@@ -98,9 +98,9 @@ def test_install_ai_platform_then_tavern_is_wired(client, docker, github):
         "serveraddress": "ghcr.io",
     }
 
-    r = client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    assert r.status_code == 202 and wait_job(client, "tavern")["error"] is None
-    tenv = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    r = client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    assert r.status_code == 202 and wait_job(client, "notebook")["error"] is None
+    tenv = dict(e.split("=", 1) for e in docker.containers["amy-notebook"]["config"]["Env"])
     assert (
         tenv["AMY_AI_URL"] == "http://ai-platform:8484" and tenv["AMY_AI_KEY"] == env["AMY_API_KEY"]
     )
@@ -263,25 +263,25 @@ def test_external_ai_platform_and_rewire_on_update(client, docker, github):
     assert ok.json()["external_ai"] == {"url": "http://192.168.1.10:8484"}
     assert "amy-existing" not in ok.text
 
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
-    env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
+    env = dict(e.split("=", 1) for e in docker.containers["amy-notebook"]["config"]["Env"])
     assert env["AMY_AI_URL"] == "http://192.168.1.10:8484" and env["AMY_AI_KEY"] == "amy-existing"
 
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    env = dict(e.split("=", 1) for e in docker.containers["amy-notebook"]["config"]["Env"])
     assert env["AMY_AI_URL"] == "http://ai-platform:8484"
-    assert docker.containers["amy-tavern"]["state"] == "running"
-    history = client.get("/api/apps/tavern/history", headers=AUTH).json()["events"]
+    assert docker.containers["amy-notebook"]["state"] == "running"
+    history = client.get("/api/apps/notebook/history", headers=AUTH).json()["events"]
     assert history[0]["kind"] == "connected" and "AI Platform" in history[0]["detail"]
-    client.post("/api/apps/tavern/update", headers=AUTH)
-    wait_job(client, "tavern")
-    env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    client.post("/api/apps/notebook/update", headers=AUTH)
+    wait_job(client, "notebook")
+    env = dict(e.split("=", 1) for e in docker.containers["amy-notebook"]["config"]["Env"])
     assert env["AMY_AI_URL"] == "http://ai-platform:8484"
 
     notes = client.delete("/api/apps/ai-platform", headers=AUTH).json()["notes"]
-    assert "Tavern" in notes[0]
+    assert "Notebook" in notes[0]
 
 
 def test_unavailable_app_cant_install(client, github):
@@ -325,28 +325,30 @@ def test_hub_managed_keys_and_credentials(client, docker, github):
     assert creds == {"key": ai_env["AMY_API_KEY"], "port": 8484}
     assert client.get("/api/apps/ai-platform/credentials").status_code == 401
 
-    github.manifests["Amy-WorkspAIce/tavern"] = {**TAVERN_MANIFEST, "key_env": "AMY_API_KEY"}
+    github.manifests["Amy-WorkspAIce/notebook"] = {**NOTEBOOK_MANIFEST, "key_env": "AMY_API_KEY"}
     client.get("/api/catalog?refresh=true", headers=AUTH)
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
-    tenv = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
+    tenv = dict(e.split("=", 1) for e in docker.containers["amy-notebook"]["config"]["Env"])
     assert tenv["AMY_API_KEY"].startswith("amy-") and tenv["AMY_API_KEY"] != tenv["AMY_AI_KEY"]
     apps = {a["id"]: a for a in client.get("/api/apps", headers=AUTH).json()["apps"]}
-    assert apps["tavern"]["has_key"] and apps["tavern"]["settings"]["AMY_API_KEY"] == "••••••"
+    assert apps["notebook"]["has_key"] and apps["notebook"]["settings"]["AMY_API_KEY"] == "••••••"
 
 
 def test_update_adds_a_key_to_older_installs(client, docker, github):
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
-    assert client.get("/api/apps/tavern/credentials", headers=AUTH).status_code == 400
-    github.manifests["Amy-WorkspAIce/tavern"] = {**TAVERN_MANIFEST, "key_env": "AMY_API_KEY"}
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
+    assert client.get("/api/apps/notebook/credentials", headers=AUTH).status_code == 400
+    github.manifests["Amy-WorkspAIce/notebook"] = {**NOTEBOOK_MANIFEST, "key_env": "AMY_API_KEY"}
     client.get("/api/catalog?refresh=true", headers=AUTH)
-    client.post("/api/apps/tavern/update", headers=AUTH)
-    wait_job(client, "tavern")
-    assert client.get("/api/apps/tavern/credentials", headers=AUTH).json()["key"].startswith("amy-")
+    client.post("/api/apps/notebook/update", headers=AUTH)
+    wait_job(client, "notebook")
+    assert (
+        client.get("/api/apps/notebook/credentials", headers=AUTH).json()["key"].startswith("amy-")
+    )
 
 
 def test_update_available_badge(client, docker, github):
@@ -498,10 +500,10 @@ def _install_two(client):
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
     apps = client.app.state.apps
-    for a in ("ai-platform", "tavern"):
+    for a in ("ai-platform", "notebook"):
         apps.updates[a] = {"available": True, "checked_at": 0, "error": None}
     return apps
 
@@ -544,16 +546,16 @@ def test_update_all_restarts_each_app_as_soon_as_it_is_downloaded(client, docker
 
     apps.docker.pull = slow_ai
     queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
-    assert sorted(queued) == ["ai-platform", "tavern"]
-    _wait_for(lambda: apps.jobs["tavern"].done, "tavern waited for the AI Platform")
-    assert apps.jobs["tavern"].phase == "Updated" and apps.jobs["tavern"].error is None
+    assert sorted(queued) == ["ai-platform", "notebook"]
+    _wait_for(lambda: apps.jobs["notebook"].done, "notebook waited for the AI Platform")
+    assert apps.jobs["notebook"].phase == "Updated" and apps.jobs["notebook"].error is None
     assert not apps.jobs["ai-platform"].done
     assert apps.jobs["ai-platform"].phase.startswith("Downloading")
     release["ai"] = True
     _wait_all(apps, queued)
     assert all(apps.jobs[a].error is None for a in queued)
     assert apps.jobs["ai-platform"].phase == "Updated"
-    assert docker.containers["amy-tavern"]["state"] == "running"
+    assert docker.containers["amy-notebook"]["state"] == "running"
     kinds = [e["kind"] for e in apps.history("hub")]
     assert kinds.count("update all") == 1 and kinds.count("update all finished") == 1
     assert client.post("/api/apps/update-all", headers=AUTH).json()["queued"] == []
@@ -577,18 +579,18 @@ def test_waiting_rows_say_what_they_wait_for(client, docker, github):
 
     apps.docker.pull = slow_ai
     queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
-    assert queued == ["ai-platform", "tavern"]
+    assert queued == ["ai-platform", "notebook"]
 
     def row(app_id):
         listed = client.get("/api/apps", headers=AUTH).json()
         items = listed["apps"] if isinstance(listed, dict) else listed
         return next(a for a in items if a["id"] == app_id)["job"]
 
-    _wait_for(lambda: "25%" in row("tavern")["phase"], "tavern didn't say what it waits for")
-    assert row("tavern")["phase"] == "Waiting to download (after ai-platform 25%)"
+    _wait_for(lambda: "25%" in row("notebook")["phase"], "notebook didn't say what it waits for")
+    assert row("notebook")["phase"] == "Waiting to download (after ai-platform 25%)"
     release["ai"] = True
     _wait_all(apps, queued)
-    assert row("tavern")["phase"] == "Updated"
+    assert row("notebook")["phase"] == "Updated"
 
 
 def test_a_stalled_download_fails_alone(client, docker, github):
@@ -599,7 +601,7 @@ def test_a_stalled_download_fails_alone(client, docker, github):
     pull = apps.docker.pull
 
     async def stuck(image, tag, auth=None, on_progress=None):
-        if "tavern" in image:
+        if "notebook" in image:
             if on_progress:
                 on_progress("Downloading", 10, 1000)
             await asyncio.sleep(3600)
@@ -608,11 +610,11 @@ def test_a_stalled_download_fails_alone(client, docker, github):
     apps.docker.pull = stuck
     queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
     _wait_all(apps, queued)
-    assert "stalled" in apps.jobs["tavern"].error
+    assert "stalled" in apps.jobs["notebook"].error
     assert apps.jobs["ai-platform"].error is None and apps.jobs["ai-platform"].phase == "Updated"
-    assert docker.containers["amy-tavern"]["state"] == "running"
+    assert docker.containers["amy-notebook"]["state"] == "running"
     finished = [e for e in apps.history("hub") if e["kind"] == "update all finished"][-1]
-    assert finished["detail"] == "Updated ai-platform; failed: tavern"
+    assert finished["detail"] == "Updated ai-platform; failed: notebook"
 
 
 def test_update_all_keeps_going_when_one_restart_fails(client, docker, github):
@@ -621,7 +623,7 @@ def test_update_all_keeps_going_when_one_restart_fails(client, docker, github):
     broken = {"once": True}
 
     async def flaky(name, *args, **kwargs):
-        if name == "amy-tavern" and broken["once"]:
+        if name == "amy-notebook" and broken["once"]:
             broken["once"] = False
             raise DockerError("no space left on device")
         return await create(name, *args, **kwargs)
@@ -629,11 +631,11 @@ def test_update_all_keeps_going_when_one_restart_fails(client, docker, github):
     apps.docker.create = flaky
     queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
     _wait_all(apps, queued)
-    assert apps.jobs["tavern"].error and "restored" in apps.jobs["tavern"].warning
+    assert apps.jobs["notebook"].error and "restored" in apps.jobs["notebook"].warning
     assert apps.jobs["ai-platform"].error is None
-    assert docker.containers["amy-tavern"]["state"] == "running"
+    assert docker.containers["amy-notebook"]["state"] == "running"
     finished = [e for e in apps.history("hub") if e["kind"] == "update all finished"][-1]
-    assert "failed: tavern" in finished["detail"]
+    assert "failed: notebook" in finished["detail"]
 
 
 def test_update_all_keeps_going_when_one_download_fails(client, docker, github):
@@ -641,17 +643,17 @@ def test_update_all_keeps_going_when_one_download_fails(client, docker, github):
     pull = apps.docker.pull
 
     async def flaky(image, *args, **kwargs):
-        if "tavern" in image:
+        if "notebook" in image:
             raise DockerError("manifest unknown")
         return await pull(image, *args, **kwargs)
 
     apps.docker.pull = flaky
     queued = client.post("/api/apps/update-all", headers=AUTH).json()["queued"]
     _wait_all(apps, queued)
-    assert apps.jobs["tavern"].error and apps.jobs["ai-platform"].error is None
-    assert docker.containers["amy-tavern"]["state"] == "running"
+    assert apps.jobs["notebook"].error and apps.jobs["ai-platform"].error is None
+    assert docker.containers["amy-notebook"]["state"] == "running"
     finished = [e for e in apps.history("hub") if e["kind"] == "update all finished"][-1]
-    assert "failed: tavern" in finished["detail"]
+    assert "failed: notebook" in finished["detail"]
 
 
 def test_hub_joins_the_suite_network_once(make_client, docker):
@@ -670,10 +672,10 @@ def test_uninstall_notes_tell_required_from_optional_uses(client, docker, github
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
     github.manifests["Amy-WorkspAIce/docs"] = {
-        **TAVERN_MANIFEST, "id": "docs", "name": "Docs", "image": "ghcr.io/amy-workspaice/docs",
+        **NOTEBOOK_MANIFEST, "id": "docs", "name": "Docs", "image": "ghcr.io/amy-workspaice/docs",
         "port": 8500, "requires": {"ai": {"url_env": "AMY_AI_URL", "key_env": "AMY_AI_KEY",
                                           "optional": True}},
     }  # fmt: skip
@@ -684,7 +686,7 @@ def test_uninstall_notes_tell_required_from_optional_uses(client, docker, github
     wait_job(client, "docs")
     notes = client.delete("/api/apps/ai-platform", headers=AUTH).json()["notes"]
     text = " ".join(notes)
-    assert "Tavern used AI Platform and won't work" in text
+    assert "Notebook used AI Platform and won't work" in text
     assert "Docs used AI Platform for extras; they keep working" in text
 
 
@@ -747,22 +749,22 @@ def test_stopped_apps_are_connected_but_stay_stopped(client, docker, github):
     github.ai_platforms["http://192.168.1.10:8484"] = "amy-existing"
     client.put("/api/settings/ai", headers=AUTH,
                json={"url": "http://192.168.1.10:8484", "key": "amy-existing"})  # fmt: skip
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
-    client.post("/api/apps/tavern/stop", headers=AUTH)
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
+    client.post("/api/apps/notebook/stop", headers=AUTH)
 
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     assert wait_job(client, "ai-platform")["phase"] == "Installed"
-    tavern = docker.containers["amy-tavern"]
-    env = dict(e.split("=", 1) for e in tavern["config"]["Env"])
+    notebook = docker.containers["amy-notebook"]
+    env = dict(e.split("=", 1) for e in notebook["config"]["Env"])
     ai_env = dict(e.split("=", 1) for e in docker.containers["amy-ai-platform"]["config"]["Env"])
     assert env["AMY_AI_URL"] == "http://ai-platform:8484"
     assert env["AMY_AI_KEY"] == ai_env["AMY_API_KEY"]
-    assert tavern["state"] != "running"
+    assert notebook["state"] != "running"
 
     client.post("/api/apps/ai-platform/update", headers=AUTH)
     wait_job(client, "ai-platform")
-    events = client.get("/api/apps/tavern/history", headers=AUTH).json()["events"]
+    events = client.get("/api/apps/notebook/history", headers=AUTH).json()["events"]
     assert [e["kind"] for e in events].count("connected") == 1
 
 
@@ -940,7 +942,7 @@ def test_installed_apps_are_listed_by_name(tmp_path):
     from app.store import InstalledApp, Store
 
     store = Store(tmp_path)
-    for manifest, port in ((TAVERN_MANIFEST, 8490), (AI_MANIFEST, 8484)):
+    for manifest, port in ((NOTEBOOK_MANIFEST, 8490), (AI_MANIFEST, 8484)):
         m = AppManifest.model_validate(manifest)
         store.save_app(InstalledApp(id=m.id, manifest=m, variant="default", host_port=port))
-    assert [a.manifest.name for a in store.apps().values()] == ["AI Platform", "Tavern"]
+    assert [a.manifest.name for a in store.apps().values()] == ["AI Platform", "Notebook"]

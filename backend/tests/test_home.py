@@ -4,7 +4,7 @@ import base64
 import json
 
 from tests.conftest import AUTH, wait_job
-from tests.fakes import TAVERN_MANIFEST, FakeGitHub
+from tests.fakes import NOTEBOOK_MANIFEST, FakeGitHub
 from tests.test_auth import H, setup_admin
 
 HOME_MANIFEST = {
@@ -23,13 +23,13 @@ def install_home(client, docker, github):
     github.repos.append({"full_name": "Amy-WorkspAIce/home", "private": False,
                          "topics": ["amy-workspaice-app"], "default_branch": "main"})  # fmt: skip
     github.manifests["Amy-WorkspAIce/home"] = HOME_MANIFEST
-    github.manifests["Amy-WorkspAIce/tavern"] = {
-        **TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET",
+    github.manifests["Amy-WorkspAIce/notebook"] = {
+        **NOTEBOOK_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET",
         "files": "/api/files", "search": "/api/search",
         "myday": "/api/my-day", "forms": "/api/forms/menu",
         "notifications": "/api/inbox"}  # fmt: skip
     client.get("/api/catalog?refresh=true", headers=AUTH)
-    for app_id in ("ai-platform", "tavern", "home"):
+    for app_id in ("ai-platform", "notebook", "home"):
         body = {"id": app_id, "variant": "slim"} if app_id == "ai-platform" else {"id": app_id}
         client.post("/api/apps", headers=AUTH, json=body)
         wait_job(client, app_id)
@@ -97,23 +97,23 @@ def test_home_api(client, docker, github):
         a["id"]: a
         for a in client.get(f"/api/home/apps?user_id={sam['id']}", headers=home).json()["apps"]
     }
-    assert set(apps) == {"ai-platform", "tavern"}
-    assert apps["tavern"]["files"] == "/api/files" and apps["tavern"]["accounts"] is True
-    assert apps["tavern"]["search"] == "/api/search" and apps["ai-platform"]["search"] is None
-    assert apps["tavern"]["myday"] == "/api/my-day" and apps["ai-platform"]["myday"] is None
-    assert apps["tavern"]["forms"] == "/api/forms/menu" and apps["ai-platform"]["forms"] is None
-    assert apps["tavern"]["internal_url"] == "http://tavern:8490"
+    assert set(apps) == {"ai-platform", "notebook"}
+    assert apps["notebook"]["files"] == "/api/files" and apps["notebook"]["accounts"] is True
+    assert apps["notebook"]["search"] == "/api/search" and apps["ai-platform"]["search"] is None
+    assert apps["notebook"]["myday"] == "/api/my-day" and apps["ai-platform"]["myday"] is None
+    assert apps["notebook"]["forms"] == "/api/forms/menu" and apps["ai-platform"]["forms"] is None
+    assert apps["notebook"]["internal_url"] == "http://notebook:8490"
     access = client.post("/api/home/tokens", headers=home,
-                         json={"user_id": sam["id"], "app_id": "tavern", "kind": "access"}).json()["access"]  # fmt: skip
+                         json={"user_id": sam["id"], "app_id": "notebook", "kind": "access"}).json()["access"]  # fmt: skip
     c = claims(access)
     assert (
         c["kind"] == "access"
         and c["name"] == "sam"
-        and c["aud"] == "tavern"
+        and c["aud"] == "notebook"
         and c["exp"] - c["iat"] == 300
     )
     opened = client.post("/api/home/tokens", headers=home,
-                         json={"user_id": sam["id"], "app_id": "tavern", "kind": "open"}).json()  # fmt: skip
+                         json={"user_id": sam["id"], "app_id": "notebook", "kind": "open"}).json()  # fmt: skip
     assert "kind" not in claims(opened["identity"])
     assert client.post("/api/home/tokens", headers=home,
                        json={"user_id": sam["id"], "app_id": "ai-platform", "kind": "access"}).status_code == 400  # fmt: skip
@@ -161,16 +161,16 @@ def test_ai_platform_acts_for_people(client, docker, github):
     assert ai_env["AMY_HUB_URL"] == "http://amy-hub:8480"
     ai = {"Authorization": f"Bearer {ai_env['AMY_API_KEY']}"}
     home = {"Authorization": f"Bearer {env['AMY_API_KEY']}"}
-    body = {"username": "alex", "app_id": "tavern"}
+    body = {"username": "alex", "app_id": "notebook"}
 
     r = client.post("/api/people/tokens", headers=ai, json=body)
     c = claims(r.json()["access"])
     assert r.status_code == 200 and c["kind"] == "access" and c["name"] == "alex"
-    assert c["aud"] == "tavern" and c["role"] == "admin"
+    assert c["aud"] == "notebook" and c["role"] == "admin"
     assert client.post("/api/people/tokens", headers=home, json=body).status_code == 401
     assert client.post("/api/people/tokens", headers=AUTH, json=body).status_code == 401
     assert client.post("/api/people/tokens", json=body).status_code == 401
-    nobody = {"username": "nobody", "app_id": "tavern"}
+    nobody = {"username": "nobody", "app_id": "notebook"}
     assert client.post("/api/people/tokens", headers=ai, json=nobody).status_code == 404
     itself = {"username": "alex", "app_id": "ai-platform"}
     assert client.post("/api/people/tokens", headers=ai, json=itself).status_code == 400

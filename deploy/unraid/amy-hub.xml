@@ -8,7 +8,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/Amy-WorkspAIce/hub/issues</Support>
   <Project>https://github.com/Amy-WorkspAIce/hub</Project>
-  <Overview>Amy-WorkspAIce Hub: install, connect and launch the Amy-WorkspAIce apps (AI Platform, Tavern, ...) from one place. The hub creates each app as its own container, wires them together (the AI Platform's address and key are passed to apps that need AI), and keeps them updated.&#xD;
+  <Overview>Amy-WorkspAIce Hub: install, connect and launch the Amy-WorkspAIce apps (AI Platform, Docs, Tasks, ...) from one place. The hub creates each app as its own container, wires them together (the AI Platform's address and key are passed to apps that need AI), and keeps them updated.&#xD;
 &#xD;
 Needs the Docker socket to manage containers (root-level access to Docker, like Portainer).&#xD;
 API key: printed in the container log on first start and saved to appdata/secrets/api_key.</Overview>

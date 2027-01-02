@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Api, BackupStatus } from "../api";
 
-const LABEL: Record<string, string> = { tasks: "Tasks", docs: "Docs", sheets: "Sheets", slides: "Slides", tavern: "Tavern", "ai-platform": "AI Platform chats" };
-
 /** Settings > Backups > Copy to GitHub: a readable copy in a private repo (AMY-64). */
 export function GitHubCopy({ api, status, onChange }: { api: Api; status: BackupStatus; onChange: () => void }) {
   const gh = status.github;
@@ -10,14 +8,14 @@ export function GitHubCopy({ api, status, onChange }: { api: Api; status: Backup
   const [repo, setRepo] = useState(gh.repo);
   const [apps, setApps] = useState<string[]>(gh.apps);
   const [token, setToken] = useState("");
-  const [installed, setInstalled] = useState<string[]>([]);
+  const [installed, setInstalled] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     api
       .apps()
-      .then((r) => setInstalled(r.apps.map((a) => a.id)))
+      .then((r) => setInstalled(r.apps.map((a) => ({ id: a.id, name: a.name }))))
       .catch(() => setInstalled([]));
   }, [api]);
 
@@ -74,14 +72,14 @@ export function GitHubCopy({ api, status, onChange }: { api: Api; status: Backup
         <fieldset className="app-picks">
           <legend className="small">Apps to copy</legend>
           {installed.length === 0 && <span className="muted small">No apps installed yet.</span>}
-          {installed.map((id) => (
+          {installed.map(({ id, name }) => (
             <label key={id} className="check">
               <input
                 type="checkbox"
                 checked={apps.includes(id)}
                 onChange={(e) => setApps(e.target.checked ? [...apps, id] : apps.filter((a) => a !== id))}
               />{" "}
-              {LABEL[id] ?? id}
+              {name}
             </label>
           ))}
         </fieldset>

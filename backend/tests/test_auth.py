@@ -158,20 +158,20 @@ def test_open_signs_members_in_with_their_account(client, docker, github):
     import json
     import time
 
-    from tests.fakes import TAVERN_MANIFEST, FakeGitHub
+    from tests.fakes import NOTEBOOK_MANIFEST, FakeGitHub
 
     setup_admin(client)
     client.post("/api/users", headers=H,
                 json={"username": "sam", "password": "member pass", "role": "member"})  # fmt: skip
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
-    github.manifests["Amy-WorkspAIce/tavern"] = {
-        **TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}  # fmt: skip
+    github.manifests["Amy-WorkspAIce/notebook"] = {
+        **NOTEBOOK_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}  # fmt: skip
     client.get("/api/catalog?refresh=true", headers=AUTH)
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
-    env = dict(e.split("=", 1) for e in docker.containers["amy-tavern"]["config"]["Env"])
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
+    env = dict(e.split("=", 1) for e in docker.containers["amy-notebook"]["config"]["Env"])
     secret = env["AMY_HUB_SECRET"]
     assert secret and secret != env["AMY_API_KEY"]
 
@@ -179,23 +179,24 @@ def test_open_signs_members_in_with_their_account(client, docker, github):
     client.post("/api/auth/login", json={"username": "sam", "password": "member pass"})
     apps = {a["id"]: a for a in client.get("/api/apps").json()["apps"]}
     assert (
-        apps["tavern"]["accounts"] is True
-        and apps["tavern"]["settings"]["AMY_HUB_SECRET"] == "••••••"
+        apps["notebook"]["accounts"] is True
+        and apps["notebook"]["settings"]["AMY_HUB_SECRET"] == "••••••"
     )
-    out = client.get("/api/apps/tavern/sign-in").json()
+    out = client.get("/api/apps/notebook/sign-in").json()
     assert "key" not in out
     payload, sig = out["identity"].split(".")
     want = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest()
     assert base64.urlsafe_b64decode(sig + "=" * (-len(sig) % 4)) == want
     claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    assert claims["aud"] == "tavern" and claims["name"] == "sam" and claims["role"] == "member"
+    assert claims["aud"] == "notebook" and claims["name"] == "sam" and claims["role"] == "member"
     assert 0 < claims["exp"] - time.time() <= 120
-    assert client.get("/api/apps/tavern/credentials").status_code == 403
+    assert client.get("/api/apps/notebook/credentials").status_code == 403
     assert client.get("/api/apps/ai-platform/sign-in").json()["key"].startswith("amy-")
     client.post("/api/auth/logout")
-    assert client.get("/api/apps/tavern/sign-in", headers=AUTH).status_code == 400
+    assert client.get("/api/apps/notebook/sign-in", headers=AUTH).status_code == 400
     assert (
-        client.get("/api/apps/tavern/credentials", headers=AUTH).json()["key"] == env["AMY_API_KEY"]
+        client.get("/api/apps/notebook/credentials", headers=AUTH).json()["key"]
+        == env["AMY_API_KEY"]
     )
 
 
@@ -204,30 +205,30 @@ def test_deleting_an_account_tells_apps_that_take_hub_accounts(client, docker, g
     import json
     import time
 
-    from tests.fakes import TAVERN_MANIFEST, FakeGitHub
+    from tests.fakes import NOTEBOOK_MANIFEST, FakeGitHub
 
     setup_admin(client)
     sam = client.post("/api/users", headers=H,
                       json={"username": "sam", "password": "member pass", "role": "member"}).json()  # fmt: skip
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
-    github.manifests["Amy-WorkspAIce/tavern"] = {
-        **TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}  # fmt: skip
+    github.manifests["Amy-WorkspAIce/notebook"] = {
+        **NOTEBOOK_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}  # fmt: skip
     client.get("/api/catalog?refresh=true", headers=AUTH)
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
     assert client.delete(f"/api/users/{sam['id']}", headers=H).status_code == 204
     deadline = time.time() + 5
     while not github.account_events and time.time() < deadline:
         time.sleep(0.02)
-    assert [host for host, _ in github.account_events] == ["tavern"]
+    assert [host for host, _ in github.account_events] == ["notebook"]
     payload = github.account_events[0][1].split(".")[0]
     claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
     assert claims["kind"] == "account-deleted" and claims["name"] == "sam"
-    assert claims["aud"] == "tavern" and claims["jti"]
+    assert claims["aud"] == "notebook" and claims["jti"]
     events = client.get("/api/apps/history", headers=AUTH).json()["events"]
-    assert any(e["kind"] == "account removed" and e["app"] == "tavern" for e in events)
+    assert any(e["kind"] == "account removed" and e["app"] == "notebook" for e in events)
     assert client.delete(f"/api/users/{sam['id']}", headers=H).status_code == 404
 
 
@@ -255,18 +256,18 @@ def _events(github, n, timeout=5):
 
 
 def _install_accounts_app(client, github, dav=None):
-    from tests.fakes import TAVERN_MANIFEST, FakeGitHub
+    from tests.fakes import NOTEBOOK_MANIFEST, FakeGitHub
 
     client.put("/api/settings/github", headers=AUTH, json={"token": FakeGitHub.TOKEN})
-    manifest = {**TAVERN_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}
+    manifest = {**NOTEBOOK_MANIFEST, "key_env": "AMY_API_KEY", "identity_env": "AMY_HUB_SECRET"}
     if dav:
         manifest["dav"] = dav
-    github.manifests["Amy-WorkspAIce/tavern"] = manifest
+    github.manifests["Amy-WorkspAIce/notebook"] = manifest
     client.get("/api/catalog?refresh=true", headers=AUTH)
     client.post("/api/apps", headers=AUTH, json={"id": "ai-platform", "variant": "slim"})
     wait_job(client, "ai-platform")
-    client.post("/api/apps", headers=AUTH, json={"id": "tavern"})
-    wait_job(client, "tavern")
+    client.post("/api/apps", headers=AUTH, json={"id": "notebook"})
+    wait_job(client, "notebook")
 
 
 def test_renaming_an_account_tells_apps(client, docker, github):
@@ -310,7 +311,7 @@ def test_prefs_reach_tokens_theme_and_apps(client, docker, github):
     full = prefs.set_own(admin["id"], {"time_zone": "Europe/Paris", "clock": "12"})
     assert full["time_zone"] == "Europe/Paris" and full["week_start"] == "auto"
     assert app.state.apps.prefs_of(admin["id"])["clock"] == "12"
-    theme = client.get("/api/theme?app=tavern").json()
+    theme = client.get("/api/theme?app=notebook").json()
     assert theme["prefs"]["time_zone"] == "Europe/Paris"
     import pytest
 
@@ -318,7 +319,7 @@ def test_prefs_reach_tokens_theme_and_apps(client, docker, github):
 
     with pytest.raises(PersonalError):
         prefs.set_own(admin["id"], {"time_zone": "Mars/Base"})
-    opened = app.state.apps.sign_in("tavern", admin["id"], admin["username"], "admin")
+    opened = app.state.apps.sign_in("notebook", admin["id"], admin["username"], "admin")
     import base64
     import json
 

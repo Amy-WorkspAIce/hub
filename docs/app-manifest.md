@@ -17,16 +17,16 @@ For development, drop manifests into `<hub data>/apps.d/*.json`; they show up as
 ```json
 {
   "schema": 1,
-  "id": "tavern",
-  "name": "Tavern",
-  "description": "AI-directed roleplay with a cast of character agents.",
-  "image": "ghcr.io/amy-workspaice/tavern",
+  "id": "notebook",
+  "name": "Notebook",
+  "description": "Quick notes with AI summaries.",
+  "image": "ghcr.io/example/notebook",
   "variants": [{ "id": "default", "name": "Default", "tag": "latest" }],
-  "port": 8490,
+  "port": 8600,
   "health": "/health",
   "data": "/data",
   "settings": [
-    { "name": "TAVERN_THEME", "label": "Default theme", "default": "fantasy" }
+    { "name": "NOTEBOOK_THEME", "label": "Default theme", "default": "light" }
   ],
   "requires": { "ai": { "url_env": "AMY_AI_URL", "key_env": "AMY_AI_KEY" } },
   "available": true

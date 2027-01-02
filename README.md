@@ -66,8 +66,8 @@ pick as their own containers, connects them to each other, and keeps them update
   key, start/stop, restart, update (data and settings are kept), logs, uninstall (keep or
   delete data).
 
-> **Status: early development (v0.8).** Apps: AI Platform, Docs, Sheets, Slides, Tasks and
-> Tavern.
+> **Status: early development (v0.8).** Apps: AI Platform, Docs, Sheets, Slides, Tasks and the
+> rest of the suite, plus any app that ships an `amy-app.json`.
 
 ## Install
 
@@ -206,7 +206,8 @@ private GitHub repo after each backup: a readable off-site copy with history, no
 passwords, and no raw database tables. It needs a fine-grained token with only
 *Contents: Read and write* on that one repo; public repos are refused. Only changed files
 are uploaded. Apps need v0.4 (Docs), v0.3
-(Sheets, Slides), v0.14 (Tasks), v0.8 (Tavern) or v0.20 (AI Platform) or newer.
+(Sheets, Slides), v0.14 (Tasks) or v0.20 (AI Platform) or newer; any other app that serves the
+backup export is copied too.
 
 ## Themes and customization
 
